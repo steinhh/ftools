@@ -19,35 +19,7 @@ from .fmpfit import (
 from .fsigma import fsigma as _fsigma2d
 from .fsigma3 import fsigma3 as _fsigma3d
 from .sigma_clip import __all__ as _sigma_clip_all  # for packaging tools
-
-
-def sigma_clip(
-    data,
-    size,
-    sigma=3,
-    sigma_lower=None,
-    sigma_upper=None,
-    maxiters=5,
-    exclude_center=False,
-    fill=False,
-):
-    """Lazy wrapper for the real sigma_clip implementation.
-
-    Import the implementation only when the function is called to avoid
-    circular imports during package initialization.
-    """
-    from .sigma_clip import sigma_clip as _sigma_clip
-
-    return _sigma_clip(
-        data,
-        size,
-        sigma=sigma,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=maxiters,
-        exclude_center=exclude_center,
-        fill=fill,
-    )
+from .sigma_clip import sigma_clip
 
 
 def fmedian(input_array, window_size: tuple, exclude_center: int = 0):
