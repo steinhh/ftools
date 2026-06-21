@@ -10,9 +10,9 @@ from scipy.optimize import curve_fit
 try:
     import ftoolss
     from ftoolss.fmpfit import fmpfit_f32_pywrap
-    print(f"ftools version: {ftoolss.__version__}")
+    print(f"ftoolss version: {ftoolss.__version__}")
 except ImportError:
-    print("ERROR: ftools not installed")
+    print("ERROR: ftoolss not installed")
     raise
 
 

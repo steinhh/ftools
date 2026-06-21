@@ -67,7 +67,7 @@ def rebuild_extensions(force_scalar=False):
     # Verify the build
     import importlib
     # Clear module cache
-    mods_to_delete = [m for m in sys.modules.keys() if 'ftools' in m]
+    mods_to_delete = [m for m in sys.modules.keys() if 'ftoolss' in m]
     for m in mods_to_delete:
         del sys.modules[m]
     
@@ -139,7 +139,7 @@ time_f32 = sorted(times_f32)[1]  # Take median
 print(f"{{time_f64}} {{time_f32}}")
 """
         
-        # Set up environment with PYTHONPATH to find ftools module
+        # Set up environment with PYTHONPATH to find ftoolss module
         # Prepend src directory to ensure we find the correct ftoolss package
         env = os.environ.copy()
         src_path = os.path.join(cwd, 'src')
@@ -171,7 +171,7 @@ print(f"{{time_f64}} {{time_f32}}")
 def benchmark_size(n, num_iterations=1000):
     """Benchmark for a specific array size, returning all four variants."""
     # Force fresh import
-    mods_to_delete = [m for m in sys.modules.keys() if 'ftools' in m]
+    mods_to_delete = [m for m in sys.modules.keys() if 'ftoolss' in m]
     for mod in mods_to_delete:
         del sys.modules[mod]
     

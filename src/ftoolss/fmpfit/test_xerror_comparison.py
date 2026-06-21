@@ -12,9 +12,9 @@ from scipy.optimize import curve_fit
 try:
     import ftoolss
     from ftoolss.fmpfit import fmpfit_f32_pywrap
-    print(f"ftools version: {ftoolss.__version__}")
+    print(f"ftoolss version: {ftoolss.__version__}")
 except ImportError:
-    print("ERROR: ftools not installed")
+    print("ERROR: ftoolss not installed")
     raise
 
 
@@ -41,7 +41,7 @@ def create_test_case(true_amp, true_vel, true_lw, n_points=30, noise_level=0.01,
 
 
 def fit_with_fmpfit(x, y, error, bounds_lower, bounds_upper, p0):
-    """Fit using ftools fmpfit_f32_pywrap."""
+    """Fit using ftoolss fmpfit_f32_pywrap."""
     fa = {'x': x, 'y': y, 'error': error}
     parinfo = [
         {'value': p0[0], 'limits': [bounds_lower[0], bounds_upper[0]]},

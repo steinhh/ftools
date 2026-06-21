@@ -1,6 +1,6 @@
 ## Project Overview
 
-`ftools` provides high-performance C-extension local image filters (`fmedian`, `fsigma`) for cosmic ray detection. The architecture separates 2D and 3D implementations into parallel modules that share a unified Python API.
+`ftoolss` provides high-performance C-extension local image filters (`fmedian`, `fsigma`) for cosmic ray detection. The architecture separates 2D and 3D implementations into parallel modules that share a unified Python API.
 
 ## Architecture Pattern: Parallel 2D/3D Modules
 
@@ -40,7 +40,7 @@ Extension('fmpfit_f32_ext', sources=[...], define_macros=[('MPFIT_FLOAT', '1')])
 - `example_*.py` - Standalone usage examples
 - `test_*.py` - Module-specific tests
 
-**Unified API dispatch in `src/ftools/__init__.py`:**
+**Unified API dispatch in `src/ftoolss/__init__.py`:**
 
 ```python
 def fmedian(input_array, window_size: tuple, exclude_center: int = 0):
@@ -56,7 +56,7 @@ Users call `fmedian(arr, (3,3))` or `fmedian(arr, (3,3,3))` - dispatch is automa
 
 ### Sorting Networks (Internal Optimization)
 
-**Location:** `src/ftools/sorting/`
+**Location:** `src/ftoolss/sorting/`
 
 The median/sigma filters include sorting.c directly. This provides optimized sorting networks for small arrays (3-27 elements) used in window neighborhoods.
 
@@ -72,7 +72,7 @@ The median/sigma filters include sorting.c directly. This provides optimized sor
 **To regenerate networks:**
 
 ```bash
-cd src/ftools/sorting
+cd src/ftoolss/sorting
 python3 generate_sorting_networks.py > sorting_networks_generated_new.c
 gcc -O2 -o test_all_sorts.exe test_all_sorts.c -lm && ./test_all_sorts.exe
 ```
@@ -131,7 +131,7 @@ pytest
 pytest tests/test_fmedian_unit.py
 
 # With coverage
-pytest --cov=ftools --cov-report=html
+pytest --cov=ftoolss --cov-report=html
 ```
 
 **Test organization:**
@@ -145,7 +145,7 @@ pytest --cov=ftools --cov-report=html
 ### C Sorting Network Tests
 
 ```bash
-cd src/ftools/sorting
+cd src/ftoolss/sorting
 gcc -O2 -o test_all_sorts.exe test_all_sorts.c -lm
 ./test_all_sorts.exe  # Compares all networks against qsort with 10,000 random tests each
 ```
@@ -162,7 +162,7 @@ gcc -O2 -o test_all_sorts.exe test_all_sorts.c -lm
 
 - **Context:** Typical MUSE spectral extraction yields about **5 data points** per extracted spectrum.
 - **Behavior:** Minimal-point fits (?5 points) are numerically harder and often require more iterations; expect lower per-spectrum throughput compared with larger-m spectra used in benchmarks.
-- **Examples:** See `src/ftools/fmpfit/example_fmpfit_block_f32_5_N.py` and `src/ftools/fmpfit/example_fmpfit_block_f64_5_N.py` for annotated 5-point block-fitting examples and measured throughput on this machine.
+- **Examples:** See `src/ftoolss/fmpfit/example_fmpfit_block_f32_5_N.py` and `src/ftoolss/fmpfit/example_fmpfit_block_f64_5_N.py` for annotated 5-point block-fitting examples and measured throughput on this machine.
 
 ### Include Pattern for Sorting
 
@@ -186,10 +186,10 @@ Use `PyErr_SetString()` for validation errors, return NULL to propagate to Pytho
 ## Key Files Reference
 
 - `setup.py` - Defines Extension modules (fmedian, fsigma, fgaussian, fmpfit variants), requires numpy>=1.20
-- `src/ftools/__init__.py` - Unified API dispatch logic, exports all public functions
-- `src/ftools/sorting/sorting.c` - Lines 40-130: switch statement for network selection
-- `src/ftools/fmpfit/cmpfit-1.5/` - Unified MPFIT source (mpfit.h, mpfit.c with MPFIT_FLOAT support)
-- `src/ftools/fmpfit/gaussian_deviate.c` - Unified Gaussian model with preprocessor macros
+- `src/ftoolss/__init__.py` - Unified API dispatch logic, exports all public functions
+- `src/ftoolss/sorting/sorting.c` - Lines 40-130: switch statement for network selection
+- `src/ftoolss/fmpfit/cmpfit-1.5/` - Unified MPFIT source (mpfit.h, mpfit.c with MPFIT_FLOAT support)
+- `src/ftoolss/fmpfit/gaussian_deviate.c` - Unified Gaussian model with preprocessor macros
 - `tests/test_parameter_validation.py` - Canonical validation tests
 - `README.md` - User-facing documentation (keep updated with API changes)
 
