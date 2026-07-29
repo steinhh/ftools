@@ -159,7 +159,7 @@ setup(
     # Version 6.1.x adds hook for auto-bumping patch version
     # Version 6.1.x adds this message (testing on Linux)
     # Version 6.1.18 fixes pre-commit hook
-    version="6.1.20",
+    version="6.1.21",
     description="Small C extensions for local image filters (fmedian, fsigma)",
     long_description=read_readme(),
     long_description_content_type="text/markdown",

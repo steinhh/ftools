@@ -5,7 +5,7 @@ High-performance C extensions for image processing and curve fitting.
 ## Features
 
 | Export | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `fmedian` | Local median filter (2D/3D auto-dispatch) |
 | `fmedian2d`, `fmedian3d` | Direct 2D/3D median |
 | `fsigma` | Local sigma filter (2D/3D auto-dispatch) |
@@ -16,6 +16,7 @@ High-performance C extensions for image processing and curve fitting.
 | `fmpfit_block_pywrap` | Auto dtype dispatch (block fitting) |
 | `fmpfit_f64_block_pywrap`, `fmpfit_f32_block_pywrap` | Block fitting |
 | `MPFitResult` | Named tuple for fit results |
+| `sigma_clip` | Iterative sigma clipping |
 
 **Common features:** NaN handling, edge handling, optional center exclusion (fmedian/fsigma).
 
@@ -60,6 +61,10 @@ median_3d = fmedian(data_3d, (3, 3, 3))
 # Gaussian profiles
 x = np.linspace(-10, 10, 1000, dtype=np.float32)
 profile = fgaussian_f32(x, i0=1.0, mu=0.0, sigma=1.5)
+
+# Sigma clipping
+from ftoolss.sigma_clip import sigma_clip
+clipped_data = sigma_clip(data, (3, 3), sigma=2.5)
 ```
 
 ### Curve Fitting (fmpfit)
@@ -130,7 +135,7 @@ fgaussian_f64(x, i0, mu, sigma)  # float64
 Levenberg-Marquardt least-squares fitting. See `src/ftoolss/fmpfit/README.md` for details.
 
 | Function | Description |
-|----------|-------------|
+| ---------- | ------------- |
 | `fmpfit_pywrap` | Auto dtype dispatch (single spectrum) |
 | `fmpfit_f64_pywrap` | float64 single spectrum |
 | `fmpfit_f32_pywrap` | float32 single spectrum |
@@ -152,7 +157,7 @@ pytest --cov=ftoolss --cov-report=html  # With coverage
 ## Performance
 
 | Module | Speedup vs NumPy | Notes |
-|--------|------------------|-------|
+| -------- | ------------------ | ------- |
 | fgaussian_f32 | 5-10× | Accelerate vvexpf |
 | fgaussian_f64 | 2-3× | Accelerate vvexp |
 | fmedian/fsigma | ? | Sorting networks for small windows |
