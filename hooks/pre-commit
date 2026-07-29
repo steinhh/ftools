@@ -48,7 +48,7 @@ case "$BUMP_LEVEL" in
 esac
 
 # Replace the numeric version in setup.py (preserve surrounding quotes/suffixes)
-python3 -c 'import re, sys; p, nv = "setup.py", sys.argv[1]; s = open(p).read(); s2 = re.sub(r"([0-9]+\.[0-9]+\.[0-9]+)", nv, s); open(p, "w").write(s2)' "$NEW_VERSION"
+python3 -c 'import re, sys; p, nv = "setup.py", sys.argv[1]; s = open(p).read(); s2 = re.sub(r"((?:^|\n)\s*version\s*=\s*[\"'\''\s]*)([0-9]+\.[0-9]+\.[0-9]+)", lambda m: m.group(1) + nv, s); open(p, "w").write(s2)' "$NEW_VERSION"
 
 # If a PKG-INFO file exists in src/ftoolss.egg-info, update its Version: line as well
 if [ -f "$PKG_INFO" ]; then
