@@ -1,5 +1,3 @@
-import importlib
-
 import numpy as np
 
 
@@ -42,7 +40,8 @@ def sigma_clip(
         Filtered array, with clipped pixels replaced by the estimated value of the center of the
         local intensity distribution (either median or mean).
     """
-    ft = importlib.import_module("ftoolss")
+    from ftoolss import fmedian, fsigma  # Lazy import; they have to be built first
+
     output = np.copy(data)
     if isinstance(size, np.ndarray):
         size = tuple(size.tolist())
@@ -55,8 +54,8 @@ def sigma_clip(
     iteration = 0
     while nchanged != 0 and (iteration < maxiters):
         iteration += 1
-        center = ft.fmedian(output, size, exclude_center=exclude_center)
-        stddev = ft.fsigma(output, size, exclude_center=exclude_center)
+        center = fmedian(output, size, exclude_center=exclude_center)
+        stddev = fsigma(output, size, exclude_center=exclude_center)
         diff = output - center
         new_mask = (diff > sigma_upper * stddev) | (diff < -sigma_lower * stddev)
         output[new_mask] = np.nan
@@ -67,7 +66,7 @@ def sigma_clip(
         # There is a chance that the fmedian() center value was also NaN, we need to
         # iteratively fill those as well
         while np.any(np.isnan(output)):
-            center = ft.fmedian(output, size, exclude_center=exclude_center)
+            center = fmedian(output, size, exclude_center=exclude_center)
             output[np.isnan(output)] = center[np.isnan(output)]
 
     return output
