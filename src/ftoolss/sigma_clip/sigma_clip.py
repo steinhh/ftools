@@ -4,6 +4,7 @@ import numpy as np
 def sigma_clip(
     data,
     size,
+    *,
     sigma=3,
     sigma_lower=None,
     sigma_upper=None,
