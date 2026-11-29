@@ -43,6 +43,12 @@ else:
     # Linux/other platforms: explicitly link math library for vectorized functions
     fgaussian_extra_link_args = ["-lm", "-lmvec"]
 
+MPFIT_SOURCE_FOLDER = "cmpfit-1.5"
+MPFIT_SOURCE_FILENAME = "mpfit.c"
+MPFIT_SOURCE = os.path.join(
+    "src", "ftoolss", "fmpfit", MPFIT_SOURCE_FOLDER, MPFIT_SOURCE_FILENAME
+)
+
 ext_modules = [
     Extension(
         "ftoolss.fsigma_clip.fsigma_clip_ext",
@@ -117,7 +123,7 @@ ext_modules = [
         "ftoolss.fmpfit.fmpfit_f64_ext",
         sources=[
             os.path.join("src", "ftoolss", "fmpfit", "fmpfit_f64_ext.c"),
-            os.path.join("src", "ftoolss", "fmpfit", "cmpfit-1.5", "mpfit.c"),
+            MPFIT_SOURCE,
         ],
         include_dirs=include_dirs + [os.path.join("src", "ftoolss", "fmpfit")],
         extra_compile_args=["-O3"],
@@ -127,7 +133,7 @@ ext_modules = [
         "ftoolss.fmpfit.fmpfit_f32_ext",
         sources=[
             os.path.join("src", "ftoolss", "fmpfit", "fmpfit_f32_ext.c"),
-            os.path.join("src", "ftoolss", "fmpfit", "cmpfit-1.5", "mpfit.c"),
+            MPFIT_SOURCE,
         ],
         include_dirs=include_dirs + [os.path.join("src", "ftoolss", "fmpfit")],
         extra_compile_args=["-O3", "-DMPFIT_FLOAT"],
@@ -137,7 +143,7 @@ ext_modules = [
         "ftoolss.fmpfit.fmpfit_f64_block_ext",
         sources=[
             os.path.join("src", "ftoolss", "fmpfit", "fmpfit_f64_block_ext.c"),
-            os.path.join("src", "ftoolss", "fmpfit", "cmpfit-1.5", "mpfit.c"),
+            MPFIT_SOURCE,
         ],
         include_dirs=include_dirs + [os.path.join("src", "ftoolss", "fmpfit")],
         extra_compile_args=["-O3"],
@@ -147,13 +153,18 @@ ext_modules = [
         "ftoolss.fmpfit.fmpfit_f32_block_ext",
         sources=[
             os.path.join("src", "ftoolss", "fmpfit", "fmpfit_f32_block_ext.c"),
-            os.path.join("src", "ftoolss", "fmpfit", "cmpfit-1.5", "mpfit.c"),
+            MPFIT_SOURCE,
         ],
         include_dirs=include_dirs + [os.path.join("src", "ftoolss", "fmpfit")],
         extra_compile_args=["-O3", "-DMPFIT_FLOAT"],
         extra_link_args=fgaussian_extra_link_args,
     ),
 ]
+
+for extension in ext_modules:
+    extension.define_macros = (extension.define_macros or []) + [
+        ("NPY_NO_DEPRECATED_API", "NPY_1_7_API_VERSION")
+    ]
 
 
 setup(
@@ -166,7 +177,7 @@ setup(
     # Version 6.1.x adds this message (testing on Linux)
     # Version 6.1.18 fixes pre-commit hook
     # Version 7.0.x will add superfast sigma clipping
-    version="7.0.3",
+    version="7.0.4",
     description="Small C extensions for local image filters (fmedian, fsigma)",
     long_description=read_readme(),
     long_description_content_type="text/markdown",
@@ -177,9 +188,9 @@ setup(
     # Include mpfit C source files so other packages can compile against them
     package_data={
         "ftoolss.fmpfit": [
-            "cmpfit-1.5/mpfit.h",
-            "cmpfit-1.5/mpfit.c",
-            "cmpfit-1.5/DISCLAIMER",
+            os.path.join(MPFIT_SOURCE_FOLDER, "mpfit.h"),
+            os.path.join(MPFIT_SOURCE_FOLDER, MPFIT_SOURCE_FILENAME),
+            os.path.join(MPFIT_SOURCE_FOLDER, "DISCLAIMER"),
             "gaussian_deviate.c",
         ],
     },
