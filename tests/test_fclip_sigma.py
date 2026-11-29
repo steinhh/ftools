@@ -15,12 +15,14 @@ def assert_matches_reference(data, size, **kwargs):
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_random_outliers_match_for_both_tails_and_iterations(dtype):
+@pytest.mark.parametrize("exclude_center", [False, True, 2])
+def test_random_outliers_match_for_both_tails_and_iterations(dtype, exclude_center):
     rng = np.random.default_rng(42)
     data = rng.normal(100, 8, size=(13, 17)).astype(dtype)
     data[2, 4] = 250
     data[8, 11] = -40
     data[0, 3] = np.nan
+    data[5, 7] = np.nan
 
     assert_matches_reference(
         data,
@@ -29,6 +31,7 @@ def test_random_outliers_match_for_both_tails_and_iterations(dtype):
         sigma_lower=2,
         sigma_upper=1.5,
         maxiters=4,
+        exclude_center=exclude_center,
     )
 
 
@@ -42,6 +45,21 @@ def test_even_neighborhood_tie_uses_exact_median():
         sigma_upper=9.0 / local_stddev,
         maxiters=1,
     )
+
+
+def test_lane_even_neighborhood_tie_uses_exact_median():
+    data = np.full((3, 16), 3.5)
+    data[0, 3:6] = [0.0, 1.0, 2.0]
+    data[1, 3:6] = [3.0, 10.0, 4.0]
+    data[2, 3:6] = [5.0, 6.0, 7.0]
+    kwargs = {
+        "sigma_lower": 100,
+        "sigma_upper": 6.25 / np.std(np.arange(8, dtype=np.float64)),
+        "maxiters": 1,
+        "exclude_center": 2,
+    }
+    assert_matches_reference(data, (3, 3), **kwargs)
+    assert np.isnan(fclip_sigma(data, (3, 3), **kwargs)[1, 4])
 
 
 @pytest.mark.parametrize("exclude_center", [False, True])

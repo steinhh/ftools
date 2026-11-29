@@ -8,6 +8,8 @@
 
 #include "../sorting/sorting.c"
 
+#define LANES 8
+
 static int validate_window(Py_ssize_t xsize, Py_ssize_t ysize)
 {
   if (xsize <= 0 || xsize % 2 == 0 || ysize <= 0 || ysize % 2 == 0)
@@ -114,6 +116,233 @@ static double compute_median(double *samples, npy_intp count, double center)
   return samples[count / 2];
 }
 
+static void record_result(const double *image, npy_intp height, npy_intp width,
+                          npy_intp y, npy_intp x, Py_ssize_t xsize,
+                          Py_ssize_t ysize, int exclude_center,
+                          double upper_threshold, double lower_threshold,
+                          npy_intp count, npy_intp upper_count,
+                          npy_intp lower_count, int need_medians,
+                          npy_bool *mask_data, double *median_data,
+                          double *samples, int samples_ready)
+{
+  npy_intp index = y * width + x;
+  double center = image[index];
+  int upper_tie = count > 0 && count % 2 == 0 && upper_count == count / 2;
+  int lower_tie = count > 0 && count % 2 == 0 && lower_count == count / 2;
+  int hit = (!upper_tie && upper_count > count / 2) ||
+            (!lower_tie && lower_count > count / 2);
+  int median_ready = 0;
+  double median = NAN;
+
+  if (upper_tie || lower_tie)
+  {
+    if (!samples_ready)
+    {
+      count = collect_samples(image, height, width, y, x, xsize, ysize,
+                              exclude_center, samples);
+    }
+    median = compute_median(samples, count, center);
+    median_ready = 1;
+    double difference = center - median;
+    if (upper_tie && difference > upper_threshold)
+    {
+      hit = 1;
+    }
+    if (lower_tie && difference < lower_threshold)
+    {
+      hit = 1;
+    }
+  }
+
+  mask_data[index] = hit;
+  if (need_medians && (isnan(center) || hit))
+  {
+    if (!median_ready)
+    {
+      if (!samples_ready)
+      {
+        count = collect_samples(image, height, width, y, x, xsize, ysize,
+                                exclude_center, samples);
+      }
+      median = compute_median(samples, count, center);
+    }
+    median_data[index] = median;
+  }
+}
+
+static void process_pixel(const double *image, npy_intp height, npy_intp width,
+                          npy_intp y, npy_intp x, Py_ssize_t xsize,
+                          Py_ssize_t ysize, double sigma_lower,
+                          double sigma_upper, int exclude_center,
+                          int need_medians, npy_bool *mask_data,
+                          double *median_data, double *samples)
+{
+  npy_intp count = collect_samples(image, height, width, y, x, xsize, ysize,
+                                   exclude_center, samples);
+  double stddev = compute_sigma(samples, count);
+  double upper_threshold = sigma_upper * stddev;
+  double lower_threshold = -sigma_lower * stddev;
+  npy_intp upper_count = 0;
+  npy_intp lower_count = 0;
+  double center = image[y * width + x];
+
+  for (npy_intp i = 0; i < count; i++)
+  {
+    double difference = center - samples[i];
+    upper_count += difference > upper_threshold;
+    lower_count += difference < lower_threshold;
+  }
+
+  record_result(image, height, width, y, x, xsize, ysize, exclude_center,
+                upper_threshold, lower_threshold, count, upper_count,
+                lower_count, need_medians, mask_data, median_data, samples, 1);
+}
+
+static int process_lanes(const double *image, npy_intp height, npy_intp width,
+                         npy_intp y, npy_intp x, Py_ssize_t xsize,
+                         Py_ssize_t ysize, double sigma_lower,
+                         double sigma_upper, int exclude_center,
+                         int need_medians, npy_bool *mask_data,
+                         double *median_data, double *samples)
+{
+  npy_intp count = (npy_intp)xsize * (npy_intp)ysize - (exclude_center != 0);
+  if (count <= 0)
+  {
+    return 0;
+  }
+
+  double sums[LANES] = {0.0};
+  double means[LANES];
+  double squared_sums[LANES] = {0.0};
+  double stddevs[LANES];
+  double upper_thresholds[LANES];
+  double lower_thresholds[LANES];
+  int valid[LANES];
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    valid[lane] = 1;
+  }
+
+  npy_intp yhalf = ysize / 2;
+  npy_intp xhalf = xsize / 2;
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int lane = 0; lane < LANES; lane++)
+      {
+        double value = row[lane];
+        if (!isfinite(value))
+        {
+          valid[lane] = 0;
+        }
+        else if (valid[lane])
+        {
+          sums[lane] += value;
+        }
+      }
+    }
+  }
+
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    if (!isfinite(sums[lane]))
+    {
+      valid[lane] = 0;
+    }
+    if (valid[lane])
+    {
+      means[lane] = sums[lane] / (double)count;
+    }
+  }
+
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int lane = 0; lane < LANES; lane++)
+      {
+        if (valid[lane])
+        {
+          double delta = row[lane] - means[lane];
+          squared_sums[lane] += delta * delta;
+        }
+      }
+    }
+  }
+
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    if (valid[lane])
+    {
+      stddevs[lane] = sqrt(squared_sums[lane] / (double)count);
+      if (!isfinite(stddevs[lane]))
+      {
+        valid[lane] = 0;
+      }
+      else
+      {
+        upper_thresholds[lane] = sigma_upper * stddevs[lane];
+        lower_thresholds[lane] = -sigma_lower * stddevs[lane];
+      }
+    }
+  }
+
+  npy_intp upper_counts[LANES] = {0};
+  npy_intp lower_counts[LANES] = {0};
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int lane = 0; lane < LANES; lane++)
+      {
+        if (valid[lane])
+        {
+          double center = image[y * width + x + lane];
+          double difference = center - row[lane];
+          upper_counts[lane] += difference > upper_thresholds[lane];
+          lower_counts[lane] += difference < lower_thresholds[lane];
+        }
+      }
+    }
+  }
+
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    npy_intp pixel_x = x + lane;
+    if (!valid[lane])
+    {
+      process_pixel(image, height, width, y, pixel_x, xsize, ysize,
+                    sigma_lower, sigma_upper, exclude_center, need_medians,
+                    mask_data, median_data, samples);
+    }
+    else
+    {
+      record_result(image, height, width, y, pixel_x, xsize, ysize,
+                    exclude_center, upper_thresholds[lane],
+                    lower_thresholds[lane], count,
+                    upper_counts[lane], lower_counts[lane], need_medians,
+                    mask_data, median_data, samples, 0);
+    }
+  }
+  return 1;
+}
+
 static PyArrayObject *as_float64_input(PyArrayObject *input)
 {
   return (PyArrayObject *)PyArray_FROM_OTF((PyObject *)input, NPY_DOUBLE,
@@ -173,56 +402,28 @@ static PyObject *clip_pass(PyObject *self, PyObject *args)
   const double *image = (const double *)PyArray_DATA(input);
   npy_bool *mask_data = (npy_bool *)PyArray_DATA(mask);
   double *median_data = need_medians ? (double *)PyArray_DATA(medians) : NULL;
+  npy_intp yhalf = ysize / 2;
+  npy_intp xhalf = xsize / 2;
   for (npy_intp y = 0; y < height; y++)
   {
-    for (npy_intp x = 0; x < width; x++)
+    int complete_rows = y >= yhalf && yhalf <= height - 1 - y;
+    npy_intp x = 0;
+    while (x < width)
     {
-      npy_intp index = y * width + x;
-      double center = image[index];
-      npy_intp count = collect_samples(image, height, width, y, x, xsize, ysize,
-                                       exclude_center, samples);
-      double stddev = compute_sigma(samples, count);
-      double upper_threshold = sigma_upper * stddev;
-      double lower_threshold = -sigma_lower * stddev;
-      npy_intp upper_count = 0;
-      npy_intp lower_count = 0;
-      for (npy_intp i = 0; i < count; i++)
+      if (complete_rows && x >= xhalf && xhalf <= width - x &&
+          LANES <= width - x - xhalf &&
+          process_lanes(image, height, width, y, x, xsize, ysize,
+                        sigma_lower, sigma_upper, exclude_center,
+                        need_medians, mask_data, median_data, samples))
       {
-        double difference = center - samples[i];
-        upper_count += difference > upper_threshold;
-        lower_count += difference < lower_threshold;
+        x += LANES;
       }
-
-      int upper_tie = count > 0 && count % 2 == 0 && upper_count == count / 2;
-      int lower_tie = count > 0 && count % 2 == 0 && lower_count == count / 2;
-      int hit = (!upper_tie && upper_count > count / 2) ||
-                (!lower_tie && lower_count > count / 2);
-      int median_ready = 0;
-      double median = NAN;
-
-      if (upper_tie || lower_tie)
+      else
       {
-        median = compute_median(samples, count, center);
-        median_ready = 1;
-        double difference = center - median;
-        if (upper_tie && difference > upper_threshold)
-        {
-          hit = 1;
-        }
-        if (lower_tie && difference < lower_threshold)
-        {
-          hit = 1;
-        }
-      }
-
-      mask_data[index] = hit;
-      if (need_medians && (isnan(center) || hit))
-      {
-        if (!median_ready)
-        {
-          median = compute_median(samples, count, center);
-        }
-        median_data[index] = median;
+        process_pixel(image, height, width, y, x, xsize, ysize,
+                      sigma_lower, sigma_upper, exclude_center, need_medians,
+                      mask_data, median_data, samples);
+        x++;
       }
     }
   }
