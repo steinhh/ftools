@@ -30,7 +30,7 @@ def test_random_outliers_match_for_both_tails_and_iterations(dtype, exclude_cent
         sigma=3,
         sigma_lower=2,
         sigma_upper=1.5,
-        maxiters=4,
+        maxiters=5,
         exclude_center=exclude_center,
     )
 
