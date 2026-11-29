@@ -4,6 +4,7 @@ Expose unified function names at package level so users can call
 `fmedian` and `fsigma` with either 2D or 3D arrays.
 """
 
+from .fclip_sigma import fclip_sigma
 from .fgaussian import fgaussian_f32, fgaussian_f64
 from .fmedian import fmedian as _fmedian2d
 from .fmedian3 import fmedian3 as _fmedian3d
@@ -135,6 +136,7 @@ __all__ = [
     "fsigma2d",
     "fmedian3d",
     "fsigma3d",
+    "fclip_sigma",
     "fmpfit_pywrap",
     "fmpfit_f64_pywrap",
     "fmpfit_f32_pywrap",

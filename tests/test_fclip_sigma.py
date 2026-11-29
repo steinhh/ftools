@@ -1,0 +1,82 @@
+"""Parity tests for the optimized 2D sigma-clipping routine."""
+
+import numpy as np
+import pytest
+
+from ftoolss.fclip_sigma import fclip_sigma
+from ftoolss.sigma_clip import sigma_clip
+
+
+def assert_matches_reference(data, size, **kwargs):
+    expected = sigma_clip(data, size, **kwargs)
+    actual = fclip_sigma(data, size, **kwargs)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_random_outliers_match_for_both_tails_and_iterations(dtype):
+    rng = np.random.default_rng(42)
+    data = rng.normal(100, 8, size=(13, 17)).astype(dtype)
+    data[2, 4] = 250
+    data[8, 11] = -40
+    data[0, 3] = np.nan
+
+    assert_matches_reference(
+        data,
+        (3, 5),
+        sigma=3,
+        sigma_lower=2,
+        sigma_upper=1.5,
+        maxiters=4,
+    )
+
+
+def test_even_neighborhood_tie_uses_exact_median():
+    data = np.array([[10.0, 0.0], [0.0, 1.0]])
+    local_stddev = np.std(data)
+    assert_matches_reference(
+        data,
+        (3, 3),
+        sigma_lower=100,
+        sigma_upper=9.0 / local_stddev,
+        maxiters=1,
+    )
+
+
+@pytest.mark.parametrize("exclude_center", [False, True])
+@pytest.mark.parametrize("fill", [False, True])
+def test_nan_inf_edges_and_fill_match(exclude_center, fill):
+    data = np.array(
+        [
+            [np.nan, 2.0, 2.0, 2.0],
+            [2.0, 90.0, 2.0, 2.0],
+            [2.0, 2.0, np.inf, 2.0],
+        ]
+    )
+    assert_matches_reference(
+        data,
+        (3, 3),
+        sigma=1.5,
+        maxiters=3,
+        exclude_center=exclude_center,
+        fill=fill,
+    )
+
+
+def test_size_array_and_one_by_one_window_match():
+    data = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
+    assert_matches_reference(data, np.array([1, 1]), maxiters=2, fill=True)
+
+
+def test_integer_assignment_behavior_matches_sigma_clip():
+    data = np.ones((3, 3), dtype=np.int64)
+    with pytest.raises(ValueError):
+        sigma_clip(data, (3, 3), sigma=2, maxiters=1)
+    with pytest.raises(ValueError):
+        fclip_sigma(data, (3, 3), sigma=2, maxiters=1)
+
+
+def test_only_two_dimensional_input_is_supported():
+    with pytest.raises(ValueError, match="2-dimensional"):
+        fclip_sigma(np.ones((2, 3, 4)), (3, 3))

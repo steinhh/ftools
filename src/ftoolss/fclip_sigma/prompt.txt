@@ -1,0 +1,25 @@
+The sigma_clip.py routine in this repo implements sigma clipping by iteratively removing data points that deviate from the local NxN ("size") neighbourhood median (calculated using fmedian) by more than a specified number of standard deviations (sigma). The process iterates until no more points are removed or a maximum number of iterations is reached. The routine, and its underlying fmedian and fsigma functions can work on both 2D and 3D input data, but we will first consider only the 2D case, i.e. the input is a 2D image, and 
+
+The most expensive operation in the sigma clipping routine is the calculation of the median of the neighbourhood, which is done using fmedian.
+
+However, there is a shortcut that can be implemented: If more than half of the (non-NaN) neighbourhood values are lower than the threshold (center pixel value plus the specified number of standard deviations), we are guaranteed that the threshold is above the median without actually calculating it (which is the most expensive operation). But if exactly half of the neighbourhood values are lower than the threshold (and half of the data), we need to calculate the median by sorting and averaging the two middle values.
+
+There is a Ruby implementation of the shortcut in the detect.rs routine, with the actual shortcut detection logic implemented in the is_hit() function, but with some simplifications such as not accepting the number of standard deviations for the threshold.
+
+I want a C extension for Python called fclip_sigma that implements the same shortcut logic as the Ruby implementation in detect.rs, but with the same signature as the sigma_clip function (but only for the 2D case).
+
+The fclip_sigma function should yield identical results to the sigma_clip function for 2D input data, while optimizing the median calculation by using the shortcut logic.
+
+Analyse the sigma_clip to understand its behavior. Then look at the detect.rs implementation, particularly the is_hit() function, to understand how the shortcut logic is applied and make a plan for how to proceed. If you need any clarifications, please let me know.
+
+
+Resulting plan (no questions):
+-------
+Implement a 2D C extension and Python wrapper with sigma_clip?s signature and size normalization.
+
+For each pixel, compute the local population sigma and count values on either side of the applicable threshold. 
+Skip sorting when strict majorities settle both tests; sort and average the middle pair when a test ties. 
+Preserve strict comparisons and apply each iteration?s mask simultaneously.
+Match fill behavior, including recomputing medians for subsequent fill passes.
+Register the extension and expose the function through the package API.
+Add differential tests against sigma_clip covering ties, asymmetric thresholds, NaNs, infinities, boundaries, center exclusion, iteration limits, and filling; then benchmark to verify the shortcut helps.
