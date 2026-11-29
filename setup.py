@@ -45,6 +45,12 @@ else:
 
 ext_modules = [
     Extension(
+        "ftoolss.fclip_sigma.fclip_sigma_ext",
+        sources=[os.path.join("src", "ftoolss", "fclip_sigma", "fclip_sigma_ext.c")],
+        include_dirs=include_dirs,
+        extra_compile_args=["-O3"],
+    ),
+    Extension(
         "ftoolss.fmedian.fmedian_ext",
         sources=[os.path.join("src", "ftoolss", "fmedian", "fmedian_ext.c")],
         include_dirs=include_dirs,
@@ -159,7 +165,8 @@ setup(
     # Version 6.1.x adds hook for auto-bumping patch version
     # Version 6.1.x adds this message (testing on Linux)
     # Version 6.1.18 fixes pre-commit hook
-    version="6.1.21",
+    # Version 7.0.x will add superfast sigma clipping
+    version="6.1.22",
     description="Small C extensions for local image filters (fmedian, fsigma)",
     long_description=read_readme(),
     long_description_content_type="text/markdown",
