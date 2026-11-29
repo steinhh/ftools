@@ -4,7 +4,7 @@ Workload: `--sigma=2.5 --window=3 --maxiters=5 --repeat=100 --profile-c`
 Input: 160x192 float64, deterministic seed 42, 348 hits (1.133%).
 
 - Output parity: exact.
-- Unprofiled benchmark path: `fclip_sigma` 0.712 ms/call; `sigma_clip` 3.346 ms/call; 4.70x.
+- Unprofiled benchmark path: `fsigma_clip` 0.712 ms/call; `sigma_clip` 3.346 ms/call; 4.70x.
 - C profile over 300 instrumented calls: `lane_sum` 53.889 ms, `lane_thresholds` 51.700 ms, `lane_variance` 10.472 ms.
 - Instrumented `clip_total`: 255.439 ms, about 0.851 ms/call. Profile timers add overhead; nested operation totals overlap with `clip_total`.
 
@@ -16,7 +16,7 @@ Change: unconditionally accumulate each loaded value and independently mark non-
 
 - Focused parity suite: 17 passed, including NaN/Inf fallback cases.
 - `lane_sum`: 53.889 -> 29.586 ms (-45.1%) over the profiling pass.
-- Unprofiled `fclip_sigma`: 0.712 -> 0.582 ms/call (-18.3%); speedup 4.70x -> 5.43x.
+- Unprofiled `fsigma_clip`: 0.712 -> 0.582 ms/call (-18.3%); speedup 4.70x -> 5.43x.
 - Output parity remained exact; hits remained 348 (1.133%).
 
 ## 2. Lane Thresholds
@@ -25,7 +25,7 @@ Change: cache the eight center values once per block, initialize thresholds for 
 
 - Focused parity suite: 17 passed, including NaN/Inf lanes.
 - `lane_thresholds`: 51.700 -> 49.433 ms (-4.4%) from the baseline profile.
-- Incremental unprofiled `fclip_sigma`: 0.582 -> 0.565 ms/call (-2.9%).
+- Incremental unprofiled `fsigma_clip`: 0.582 -> 0.565 ms/call (-2.9%).
 - Output parity remained exact; hits remained 348 (1.133%).
 
 ## 3. Lane Variance: Rejected One-Pass Trial
@@ -41,7 +41,7 @@ Trial: accumulate sum-of-squares with the lane sum, use `E[x^2] - mean^2`, and f
 Change: retained the original two-pass mean/variance arithmetic, initialized means for invalid lanes, and removed the validity branch from the variance accumulation loop. Invalid lanes still use the scalar fallback; valid lanes preserve the same operation order.
 
 - Focused parity suite: 17 passed.
-- Five unprofiled runs: `fclip_sigma` median 0.565 ms/call; `sigma_clip` median 3.158 ms/call; 5.59x.
+- Five unprofiled runs: `fsigma_clip` median 0.565 ms/call; `sigma_clip` median 3.158 ms/call; 5.59x.
 - Compared with the preceding threshold-optimized build, the median stayed at 0.565 ms/call: no measurable end-to-end gain or regression.
 - Correctly scoped final profile: `lane_sum` 18.622 ms, `lane_variance` 10.352 ms, `lane_thresholds` 50.888 ms over 300 instrumented calls. The threshold pass remains the largest target.
 - Exact output parity and 348 hits (1.133%) were unchanged.
@@ -60,7 +60,7 @@ Other C features add no meaningful work in this benchmark: `exclude_center=False
 
 ## Architecture-Specific Options
 
-The active Python/extension ABI is macOS `arm64`; `fclip_sigma` currently builds with `-O3` and no architecture-specific flags. The Rust `row_avx2` path is x86-only; on this host the relevant SIMD target is ARM NEON/Advanced SIMD.
+The active Python/extension ABI is macOS `arm64`; `fsigma_clip` currently builds with `-O3` and no architecture-specific flags. The Rust `row_avx2` path is x86-only; on this host the relevant SIMD target is ARM NEON/Advanced SIMD.
 
 1. **Check and improve NEON vectorization first.** `lane_thresholds` is still the largest measured block (50.888 ms over 300 instrumented calls in the prior correctly scoped profile). Inspect Clang's vectorization remarks/assembly, then prototype NEON comparison masks and lane counters if the compiler is leaving scalar loops. Preserve strict `>`/`<`, NaN/Inf fallback, and tie behavior. Keep a portable scalar path for non-ARM builds.
 2. **Reuse overlapping window data.** Adjacent 3x3 windows share six of nine samples. A row/tile kernel could reuse loads for sums, variance, and threshold counts, but adds complexity around candidate lists and finite-value fallbacks. Benchmark larger images too; setup overhead can outweigh gains on 160x192.
@@ -74,21 +74,21 @@ ARM-specific kernels are tested below; other architecture options remain explora
 Workload: `--sigma=2.5 --window=3 --maxiters=5 --shape 1024 1024 --repeat=5 --profile-c`; active extension ABI is macOS arm64.
 
 - Output parity: exact; 11,585 hits (1.105%).
-- Unprofiled: `fclip_sigma` 19.499 ms/call; `sigma_clip` 144.277 ms/call; 7.40x.
+- Unprofiled: `fsigma_clip` 19.499 ms/call; `sigma_clip` 144.277 ms/call; 7.40x.
 - Profile over 15 calls: `lane_thresholds` 89.654 ms, `lane_sum` 33.266 ms, `lane_variance` 18.478 ms.
 - `clip_total` was 350.862 ms instrumented (23.391 ms/call); use the unprofiled timing for performance comparisons.
 
 ## ARM NEON and Sliding-Load Trial
 
-Added AArch64 NEON lane arithmetic/comparisons with a portable scalar fallback. On the 1024x1024 workload, exact parity held and unprofiled `fclip_sigma` improved from 19.499 to 14.880 ms/call (7.40x to 9.60x over `sigma_clip`).
+Added AArch64 NEON lane arithmetic/comparisons with a portable scalar fallback. On the 1024x1024 workload, exact parity held and unprofiled `fsigma_clip` improved from 19.499 to 14.880 ms/call (7.40x to 9.60x over `sigma_clip`).
 
-A specialized sliding-load 3x3 NEON kernel then measured 16.475 ms/call median across three runs, slower than the simpler NEON path. It remains compiled out by default using `FCLIP_SIGMA_SLIDING_NEON=0`; the general NEON kernel is active.
+A specialized sliding-load 3x3 NEON kernel then measured 16.475 ms/call median across three runs, slower than the simpler NEON path. It remains compiled out by default using `FSIGMA_CLIP_SLIDING_NEON=0`; the general NEON kernel is active.
 
 Final repeated run with the general NEON path (`--repeat=10 --runs=3`):
 
-- Median `fclip_sigma`: 15.164 ms/call; `sigma_clip`: 147.426 ms/call; 9.72x.
+- Median `fsigma_clip`: 15.164 ms/call; `sigma_clip`: 147.426 ms/call; 9.72x.
 - Output parity remained exact; hit count remained 11,585 (1.105%).
-- Relative to the scalar-lane baseline, `fclip_sigma` improved 22.2% (19.499 -> 15.164 ms/call).
+- Relative to the scalar-lane baseline, `fsigma_clip` improved 22.2% (19.499 -> 15.164 ms/call).
 - The NEON threshold profile block fell from 89.654 to 23.646 ms over 15 calls (-73.6%); sum and variance blocks changed less.
 - Full suite: 251 passed.
 

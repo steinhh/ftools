@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compare fclip_sigma performance with the sigma_clip reference.
+"""Compare fsigma_clip performance with the sigma_clip reference.
 
 Run from the repository root with:
-    python -m ftoolss.fclip_sigma.benchmark_fclip_sigma
+    python -m ftoolss.fsigma_clip.benchmark_fsigma_clip
 """
 
 import argparse
@@ -10,8 +10,8 @@ import time
 
 import numpy as np
 
-from ftoolss.fclip_sigma import fclip_sigma
-from ftoolss.fclip_sigma import fclip_sigma_ext as _clip_extension
+from ftoolss.fsigma_clip import fsigma_clip
+from ftoolss.fsigma_clip import fsigma_clip_ext as _clip_extension
 from ftoolss.sigma_clip import sigma_clip
 
 
@@ -98,24 +98,24 @@ def _time_calls(function, image, size, sigma, maxiters, repeat, number):
 
 def _benchmark_once(image, size, args):
     reference = sigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
-    optimized = fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
+    optimized = fsigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
     np.testing.assert_array_equal(optimized, reference)
     hit_count = np.count_nonzero(np.isnan(reference) & np.isfinite(image))
     hit_percentage = 100.0 * hit_count / image.size
 
     sigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
-    fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
+    fsigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
     reference_seconds = _time_calls(
         sigma_clip, image, size, args.sigma, args.maxiters, args.repeat, args.number
     )
     optimized_seconds = _time_calls(
-        fclip_sigma, image, size, args.sigma, args.maxiters, args.repeat, args.number
+        fsigma_clip, image, size, args.sigma, args.maxiters, args.repeat, args.number
     )
     c_timings = None
     if args.profile_c:
         _clip_extension.reset_timings()
         for _ in range(args.repeat * args.number):
-            fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
+            fsigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
         c_timings = _clip_extension.get_timings()
     return reference_seconds, optimized_seconds, hit_count, hit_percentage, c_timings
 
@@ -148,7 +148,7 @@ def main():
         print(f"Run {run + 1}/{args.runs}: output parity exact")
         print(f"  Hits:         {hit_count} ({hit_percentage:.3f}% of pixels)")
         print(f"  sigma_clip:  {reference_seconds * 1e3:.3f} ms/call")
-        print(f"  fclip_sigma: {optimized_seconds * 1e3:.3f} ms/call")
+        print(f"  fsigma_clip: {optimized_seconds * 1e3:.3f} ms/call")
         print(f"  Speedup:     {reference_seconds / optimized_seconds:.2f}x")
         if c_timings is not None:
             print(
@@ -167,7 +167,7 @@ def main():
     median_optimized = float(np.median(optimized_times))
     print("Median across runs:")
     print(f"  sigma_clip:  {median_reference * 1e3:.3f} ms/call")
-    print(f"  fclip_sigma: {median_optimized * 1e3:.3f} ms/call")
+    print(f"  fsigma_clip: {median_optimized * 1e3:.3f} ms/call")
     print(f"  Speedup:     {median_reference / median_optimized:.2f}x")
 
 

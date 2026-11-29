@@ -6,9 +6,9 @@ However, there is a shortcut that can be implemented: If more than half of the (
 
 There is a Ruby implementation of the shortcut in the detect.rs routine, with the actual shortcut detection logic implemented in the is_hit() function, but with some simplifications such as not accepting the number of standard deviations for the threshold.
 
-I want a C extension for Python called fclip_sigma that implements the same shortcut logic as the Ruby implementation in detect.rs, but with the same signature as the sigma_clip function (but only for the 2D case).
+I want a C extension for Python called fsigma_clip that implements the same shortcut logic as the Rust implementation in detect.rs, but with the same signature as the sigma_clip function (but only for the 2D case).
 
-The fclip_sigma function should yield identical results to the sigma_clip function for 2D input data, while optimizing the median calculation by using the shortcut logic.
+The fsigma_clip function should yield identical results to the sigma_clip function for 2D input data, while optimizing the median calculation by using the shortcut logic.
 
 Analyse the sigma_clip to understand its behavior. Then look at the detect.rs implementation, particularly the is_hit() function, to understand how the shortcut logic is applied and make a plan for how to proceed. If you need any clarifications, please let me know.
 

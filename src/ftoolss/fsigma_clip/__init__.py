@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .fclip_sigma_ext import clip_image as _clip_image
+from .fsigma_clip_ext import clip_image as _clip_image
 
 
 def _normalize_size(size, ndim):
@@ -11,7 +11,7 @@ def _normalize_size(size, ndim):
     if type(size) is not tuple:
         size = (size,) * ndim
     if ndim != 2:
-        raise ValueError("fclip_sigma supports only 2-dimensional arrays")
+        raise ValueError("fsigma_clip supports only 2-dimensional arrays")
     if len(size) != 2:
         raise ValueError("size must contain two window dimensions for 2D input")
 
@@ -22,7 +22,7 @@ def _normalize_size(size, ndim):
     return xsize, ysize
 
 
-def fclip_sigma(
+def fsigma_clip(
     data,
     size,
     *,
@@ -55,4 +55,4 @@ def fclip_sigma(
     )
 
 
-__all__ = ["fclip_sigma"]
+__all__ = ["fsigma_clip"]

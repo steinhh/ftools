@@ -3,13 +3,13 @@
 import numpy as np
 import pytest
 
-from ftoolss.fclip_sigma import fclip_sigma, fclip_sigma_ext
+from ftoolss.fsigma_clip import fsigma_clip, fsigma_clip_ext
 from ftoolss.sigma_clip import sigma_clip
 
 
 def assert_matches_reference(data, size, **kwargs):
     expected = sigma_clip(data, size, **kwargs)
-    actual = fclip_sigma(data, size, **kwargs)
+    actual = fsigma_clip(data, size, **kwargs)
     assert actual.dtype == expected.dtype
     np.testing.assert_array_equal(actual, expected)
 
@@ -59,7 +59,7 @@ def test_lane_even_neighborhood_tie_uses_exact_median():
         "exclude_center": 2,
     }
     assert_matches_reference(data, (3, 3), **kwargs)
-    assert np.isnan(fclip_sigma(data, (3, 3), **kwargs)[1, 4])
+    assert np.isnan(fsigma_clip(data, (3, 3), **kwargs)[1, 4])
 
 
 @pytest.mark.parametrize("exclude_center", [False, True])
@@ -92,12 +92,12 @@ def test_integer_assignment_behavior_matches_sigma_clip():
     with pytest.raises(ValueError):
         sigma_clip(data, (3, 3), sigma=2, maxiters=1)
     with pytest.raises(ValueError):
-        fclip_sigma(data, (3, 3), sigma=2, maxiters=1)
+        fsigma_clip(data, (3, 3), sigma=2, maxiters=1)
 
 
 def test_only_two_dimensional_input_is_supported():
     with pytest.raises(ValueError, match="2-dimensional"):
-        fclip_sigma(np.ones((2, 3, 4)), (3, 3))
+        fsigma_clip(np.ones((2, 3, 4)), (3, 3))
 
 
 def test_many_iterations_and_fill_are_owned_by_extension():
@@ -110,18 +110,18 @@ def test_many_iterations_and_fill_are_owned_by_extension():
 
 
 def test_c_operation_timings_can_be_reset_and_read():
-    if not hasattr(fclip_sigma_ext, "reset_timings"):
+    if not hasattr(fsigma_clip_ext, "reset_timings"):
         pytest.skip("C operation timing is disabled in this extension build")
     data = np.random.default_rng(11).normal(size=(12, 24))
-    fclip_sigma_ext.reset_timings()
-    fclip_sigma(data, (3, 3), sigma=100, maxiters=1)
-    timings = fclip_sigma_ext.get_timings()
+    fsigma_clip_ext.reset_timings()
+    fsigma_clip(data, (3, 3), sigma=100, maxiters=1)
+    timings = fsigma_clip_ext.get_timings()
 
     assert timings["clip_total"][0] >= 0
     assert timings["clip_total"][1] == 1
     assert timings["sample_collection"][1] > 0
     assert timings["lane_thresholds"][1] > 0
 
-    fclip_sigma_ext.reset_timings()
-    cleared = fclip_sigma_ext.get_timings()
+    fsigma_clip_ext.reset_timings()
+    cleared = fsigma_clip_ext.get_timings()
     assert all(seconds == 0 and calls == 0 for seconds, calls in cleared.values())

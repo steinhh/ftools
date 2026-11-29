@@ -17,7 +17,7 @@ High-performance C extensions for image processing and curve fitting.
 | `fmpfit_f64_block_pywrap`, `fmpfit_f32_block_pywrap` | Block fitting |
 | `MPFitResult` | Named tuple for fit results |
 | `sigma_clip` | Iterative sigma clipping |
-| `fclip_sigma` | Fast 2D sigma clipping |
+| `fsigma_clip` | Fast 2D sigma clipping |
 
 **Common features:** NaN handling, edge handling, optional center exclusion (fmedian/fsigma).
 
@@ -48,7 +48,7 @@ chmod +x hooks/pre-commit
 
 ```python
 import numpy as np
-from ftoolss import fmedian, fsigma, fclip_sigma, fgaussian_f32, fgaussian_f64
+from ftoolss import fmedian, fsigma, fsigma_clip, fgaussian_f32, fgaussian_f64
 
 # 2D/3D median and sigma filters
 data = np.random.randn(100, 200)
@@ -66,7 +66,7 @@ profile = fgaussian_f32(x, i0=1.0, mu=0.0, sigma=1.5)
 # Sigma clipping
 from ftoolss.sigma_clip import sigma_clip
 clipped_data = sigma_clip(data, (3, 3), sigma=2.5)
-fast_clipped_data = fclip_sigma(data, (3, 3), sigma=2.5)
+fast_clipped_data = fsigma_clip(data, (3, 3), sigma=2.5)
 ```
 
 ### Curve Fitting (fmpfit)

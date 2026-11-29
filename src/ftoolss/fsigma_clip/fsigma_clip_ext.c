@@ -10,8 +10,8 @@
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
-#define FCLIP_SIGMA_TIMING 1
-#if FCLIP_SIGMA_TIMING
+#define FSIGMA_CLIP_TIMING 1
+#if FSIGMA_CLIP_TIMING
 #ifdef __APPLE__
 #include <mach/mach_time.h>
 #else
@@ -22,11 +22,11 @@
 #include "../sorting/sorting.c"
 
 #define LANES 8
-#ifndef FCLIP_SIGMA_SLIDING_NEON
-#define FCLIP_SIGMA_SLIDING_NEON 0
+#ifndef FSIGMA_CLIP_SLIDING_NEON
+#define FSIGMA_CLIP_SLIDING_NEON 0
 #endif
 
-#if FCLIP_SIGMA_TIMING
+#if FSIGMA_CLIP_TIMING
 enum timing_operation
 {
   TIME_CLIP_TOTAL,
@@ -315,7 +315,7 @@ static void process_pixel(const double *image, npy_intp height, npy_intp width,
                 lower_count, need_medians, mask_data, median_data, samples, 1);
 }
 
-#if defined(__aarch64__) && defined(__ARM_NEON) && FCLIP_SIGMA_SLIDING_NEON
+#if defined(__aarch64__) && defined(__ARM_NEON) && FSIGMA_CLIP_SLIDING_NEON
 static void load_horizontal_triplets(const double *row,
                                      float64x2_t left[4],
                                      float64x2_t middle[4],
@@ -544,7 +544,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
                          int need_medians, npy_bool *mask_data,
                          double *median_data, double *samples)
 {
-#if defined(__aarch64__) && defined(__ARM_NEON) && FCLIP_SIGMA_SLIDING_NEON
+#if defined(__aarch64__) && defined(__ARM_NEON) && FSIGMA_CLIP_SLIDING_NEON
   if (xsize == 3 && ysize == 3)
   {
     return process_lanes_3x3_neon(image, height, width, y, x,
@@ -1351,7 +1351,7 @@ error:
   return NULL;
 }
 
-#if FCLIP_SIGMA_TIMING
+#if FSIGMA_CLIP_TIMING
 static PyObject *reset_timings(PyObject *self, PyObject *args)
 {
   memset(operation_timings, 0, sizeof(operation_timings));
@@ -1395,7 +1395,7 @@ static PyMethodDef methods[] = {
     {"clip_pass", clip_pass, METH_VARARGS, NULL},
     {"median_map", median_map, METH_VARARGS, NULL},
     {"clip_image", clip_image, METH_VARARGS, NULL},
-#if FCLIP_SIGMA_TIMING
+#if FSIGMA_CLIP_TIMING
     {"reset_timings", reset_timings, METH_NOARGS, NULL},
     {"get_timings", get_timings, METH_NOARGS, NULL},
 #endif
@@ -1403,12 +1403,12 @@ static PyMethodDef methods[] = {
 
 static struct PyModuleDef module = {
     PyModuleDef_HEAD_INIT,
-    "fclip_sigma_ext",
+    "fsigma_clip_ext",
     NULL,
     -1,
     methods};
 
-PyMODINIT_FUNC PyInit_fclip_sigma_ext(void)
+PyMODINIT_FUNC PyInit_fsigma_clip_ext(void)
 {
   import_array();
   return PyModule_Create(&module);
