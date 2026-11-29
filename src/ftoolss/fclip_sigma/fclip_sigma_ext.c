@@ -322,15 +322,17 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
   }
 
   double sums[LANES] = {0.0};
-  double means[LANES];
+  double means[LANES] = {0.0};
   double squared_sums[LANES] = {0.0};
   double stddevs[LANES];
-  double upper_thresholds[LANES];
-  double lower_thresholds[LANES];
+  double upper_thresholds[LANES] = {0.0};
+  double lower_thresholds[LANES] = {0.0};
+  double centers[LANES];
   int valid[LANES];
   for (int lane = 0; lane < LANES; lane++)
   {
     valid[lane] = 1;
+    centers[lane] = image[y * width + x + lane];
   }
 
   npy_intp yhalf = ysize / 2;
@@ -352,10 +354,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
         {
           valid[lane] = 0;
         }
-        else if (valid[lane])
-        {
-          sums[lane] += value;
-        }
+        sums[lane] += value;
       }
     }
   }
@@ -385,11 +384,8 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
       const double *row = image + (y + dy) * width + x + dx;
       for (int lane = 0; lane < LANES; lane++)
       {
-        if (valid[lane])
-        {
-          double delta = row[lane] - means[lane];
-          squared_sums[lane] += delta * delta;
-        }
+        double delta = row[lane] - means[lane];
+        squared_sums[lane] += delta * delta;
       }
     }
   }
@@ -426,13 +422,9 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
       const double *row = image + (y + dy) * width + x + dx;
       for (int lane = 0; lane < LANES; lane++)
       {
-        if (valid[lane])
-        {
-          double center = image[y * width + x + lane];
-          double difference = center - row[lane];
-          upper_counts[lane] += difference > upper_thresholds[lane];
-          lower_counts[lane] += difference < lower_thresholds[lane];
-        }
+        double difference = centers[lane] - row[lane];
+        upper_counts[lane] += difference > upper_thresholds[lane];
+        lower_counts[lane] += difference < lower_thresholds[lane];
       }
     }
   }
