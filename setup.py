@@ -166,7 +166,7 @@ setup(
     # Version 6.1.x adds this message (testing on Linux)
     # Version 6.1.18 fixes pre-commit hook
     # Version 7.0.x will add superfast sigma clipping
-    version="6.1.34",
+    version="6.1.35",
     description="Small C extensions for local image filters (fmedian, fsigma)",
     long_description=read_readme(),
     long_description_content_type="text/markdown",

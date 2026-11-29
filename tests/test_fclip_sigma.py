@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from ftoolss.fclip_sigma import fclip_sigma
+from ftoolss.fclip_sigma import fclip_sigma, fclip_sigma_ext
 from ftoolss.sigma_clip import sigma_clip
 
 
@@ -107,3 +107,21 @@ def test_many_iterations_and_fill_are_owned_by_extension():
     data[17, 21] = -100
     data[0, 0] = np.nan
     assert_matches_reference(data, (3, 3), sigma=2, maxiters=5, fill=True)
+
+
+def test_c_operation_timings_can_be_reset_and_read():
+    if not hasattr(fclip_sigma_ext, "reset_timings"):
+        pytest.skip("C operation timing is disabled in this extension build")
+    data = np.random.default_rng(11).normal(size=(12, 24))
+    fclip_sigma_ext.reset_timings()
+    fclip_sigma(data, (3, 3), sigma=100, maxiters=1)
+    timings = fclip_sigma_ext.get_timings()
+
+    assert timings["clip_total"][0] >= 0
+    assert timings["clip_total"][1] == 1
+    assert timings["sample_collection"][1] > 0
+    assert timings["lane_thresholds"][1] > 0
+
+    fclip_sigma_ext.reset_timings()
+    cleared = fclip_sigma_ext.get_timings()
+    assert all(seconds == 0 and calls == 0 for seconds, calls in cleared.values())

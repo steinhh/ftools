@@ -6,10 +6,105 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#define FCLIP_SIGMA_TIMING 1
+#if FCLIP_SIGMA_TIMING
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#else
+#include <time.h>
+#endif
+#endif
 
 #include "../sorting/sorting.c"
 
 #define LANES 8
+
+#if FCLIP_SIGMA_TIMING
+enum timing_operation
+{
+  TIME_CLIP_TOTAL,
+  TIME_INPUT_CONVERSION,
+  TIME_OUTPUT_COPY,
+  TIME_SAMPLE_COLLECTION,
+  TIME_SIGMA,
+  TIME_MEDIAN,
+  TIME_PIXEL_THRESHOLDS,
+  TIME_LANE_SUM,
+  TIME_LANE_VARIANCE,
+  TIME_LANE_THRESHOLDS,
+  TIME_CANDIDATE_GENERATION,
+  TIME_MASK_APPLICATION,
+  TIME_FILL_CACHE,
+  TIME_FILL_MEDIAN_RECOMPUTE,
+  TIME_FILL_WRITES,
+  TIME_OPERATION_COUNT
+};
+
+typedef struct
+{
+  uint64_t ticks;
+  unsigned long long calls;
+} operation_timing;
+
+static operation_timing operation_timings[TIME_OPERATION_COUNT];
+static int timing_enabled = 0;
+#ifdef __APPLE__
+static double timing_seconds_per_tick = 1e-9;
+
+static uint64_t timing_now(void)
+{
+  return mach_absolute_time();
+}
+#else
+static double timing_seconds_per_tick = 1.0 / CLOCKS_PER_SEC;
+
+static uint64_t timing_now(void)
+{
+  clock_t tick = clock();
+  return tick < 0 ? 0 : (uint64_t)tick;
+}
+#endif
+
+static const char *timing_names[TIME_OPERATION_COUNT] = {
+    "clip_total",
+    "input_conversion",
+    "output_copy",
+    "sample_collection",
+    "sigma",
+    "median_sort",
+    "pixel_thresholds",
+    "lane_sum",
+    "lane_variance",
+    "lane_thresholds",
+    "candidate_generation",
+    "mask_application",
+    "fill_cache",
+    "fill_median_recompute",
+    "fill_writes"};
+
+#define TIMER_START(name)                   \
+  uint64_t timer_start_##name = 0;          \
+  int timer_active_##name = timing_enabled; \
+  if (timer_active_##name)                  \
+  timer_start_##name = timing_now()
+#define TIMER_STOP(name, operation)           \
+  do                                          \
+  {                                           \
+    if (timer_active_##name)                  \
+    {                                         \
+      uint64_t timer_end = timing_now();      \
+      if (timer_end >= timer_start_##name)    \
+      {                                       \
+        operation_timings[operation].ticks += \
+            timer_end - timer_start_##name;   \
+        operation_timings[operation].calls++; \
+      }                                       \
+    }                                         \
+  } while (0)
+#else
+#define TIMER_START(name) ((void)0)
+#define TIMER_STOP(name, operation) ((void)0)
+#endif
 
 static int validate_window(Py_ssize_t xsize, Py_ssize_t ysize)
 {
@@ -51,6 +146,7 @@ static npy_intp collect_samples(const double *image, npy_intp height, npy_intp w
                                 npy_intp y, npy_intp x, Py_ssize_t xsize,
                                 Py_ssize_t ysize, int exclude_center, double *samples)
 {
+  TIMER_START(sample_collection);
   npy_intp yhalf = ysize / 2;
   npy_intp xhalf = xsize / 2;
   npy_intp ystart = y > yhalf ? y - yhalf : 0;
@@ -76,13 +172,16 @@ static npy_intp collect_samples(const double *image, npy_intp height, npy_intp w
       }
     }
   }
+  TIMER_STOP(sample_collection, TIME_SAMPLE_COLLECTION);
   return count;
 }
 
 static double compute_sigma(const double *samples, npy_intp count)
 {
+  TIMER_START(sigma);
   if (count == 0)
   {
+    TIMER_STOP(sigma, TIME_SIGMA);
     return 0.0;
   }
 
@@ -99,22 +198,30 @@ static double compute_sigma(const double *samples, npy_intp count)
     double delta = samples[i] - mean;
     squared_sum += delta * delta;
   }
-  return sqrt(squared_sum / (double)count);
+  double result = sqrt(squared_sum / (double)count);
+  TIMER_STOP(sigma, TIME_SIGMA);
+  return result;
 }
 
 static double compute_median(double *samples, npy_intp count, double center)
 {
+  TIMER_START(median);
   if (count == 0)
   {
+    TIMER_STOP(median, TIME_MEDIAN);
     return isnan(center) ? NAN : center;
   }
 
   sort_doubles(samples, (int)count);
   if (count % 2 == 0)
   {
-    return (samples[count / 2 - 1] + samples[count / 2]) / 2.0;
+    double result = (samples[count / 2 - 1] + samples[count / 2]) / 2.0;
+    TIMER_STOP(median, TIME_MEDIAN);
+    return result;
   }
-  return samples[count / 2];
+  double result = samples[count / 2];
+  TIMER_STOP(median, TIME_MEDIAN);
+  return result;
 }
 
 static void record_result(const double *image, npy_intp height, npy_intp width,
@@ -187,12 +294,14 @@ static void process_pixel(const double *image, npy_intp height, npy_intp width,
   npy_intp lower_count = 0;
   double center = image[y * width + x];
 
+  TIMER_START(pixel_thresholds);
   for (npy_intp i = 0; i < count; i++)
   {
     double difference = center - samples[i];
     upper_count += difference > upper_threshold;
     lower_count += difference < lower_threshold;
   }
+  TIMER_STOP(pixel_thresholds, TIME_PIXEL_THRESHOLDS);
 
   record_result(image, height, width, y, x, xsize, ysize, exclude_center,
                 upper_threshold, lower_threshold, count, upper_count,
@@ -226,6 +335,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
 
   npy_intp yhalf = ysize / 2;
   npy_intp xhalf = xsize / 2;
+  TIMER_START(lane_sum);
   for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
   {
     for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
@@ -249,6 +359,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
       }
     }
   }
+  TIMER_STOP(lane_sum, TIME_LANE_SUM);
 
   for (int lane = 0; lane < LANES; lane++)
   {
@@ -262,6 +373,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
     }
   }
 
+  TIMER_START(lane_variance);
   for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
   {
     for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
@@ -281,6 +393,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
       }
     }
   }
+  TIMER_STOP(lane_variance, TIME_LANE_VARIANCE);
 
   for (int lane = 0; lane < LANES; lane++)
   {
@@ -301,6 +414,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
 
   npy_intp upper_counts[LANES] = {0};
   npy_intp lower_counts[LANES] = {0};
+  TIMER_START(lane_thresholds);
   for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
   {
     for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
@@ -322,6 +436,7 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
       }
     }
   }
+  TIMER_STOP(lane_thresholds, TIME_LANE_THRESHOLDS);
 
   for (int lane = 0; lane < LANES; lane++)
   {
@@ -346,8 +461,11 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
 
 static PyArrayObject *as_float64_input(PyArrayObject *input)
 {
-  return (PyArrayObject *)PyArray_FROM_OTF((PyObject *)input, NPY_DOUBLE,
-                                           NPY_ARRAY_IN_ARRAY);
+  TIMER_START(input_conversion);
+  PyArrayObject *result = (PyArrayObject *)PyArray_FROM_OTF(
+      (PyObject *)input, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+  TIMER_STOP(input_conversion, TIME_INPUT_CONVERSION);
+  return result;
 }
 
 static PyObject *clip_pass(PyObject *self, PyObject *args)
@@ -602,6 +720,7 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
     return NULL;
   }
 
+  TIMER_START(clip_total);
   PyArrayObject *input = as_float64_input(input_arg);
   if (input == NULL)
   {
@@ -615,7 +734,9 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
     return NULL;
   }
 
+  TIMER_START(output_copy);
   PyArrayObject *output = (PyArrayObject *)PyArray_NewCopy(input_arg, NPY_CORDER);
+  TIMER_STOP(output_copy, TIME_OUTPUT_COPY);
   if (output == NULL)
   {
     Py_DECREF(input);
@@ -625,6 +746,8 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
   npy_intp image_size = height * width;
   size_t pixel_slots = image_size > 0 ? (size_t)image_size : 1;
   size_t sample_slots = max_neighbors > 0 ? (size_t)max_neighbors : 1;
+  npy_intp candidate_count = -1;
+  int completed_pass = 0;
   double *image = (double *)malloc(pixel_slots * sizeof(double));
   double *samples = (double *)malloc(sample_slots * sizeof(double));
   double *median_cache = fill ? (double *)malloc(pixel_slots * sizeof(double)) : NULL;
@@ -633,8 +756,9 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
   npy_bool *candidate_flags = (npy_bool *)calloc(pixel_slots, sizeof(npy_bool));
   npy_intp *candidates = (npy_intp *)malloc(pixel_slots * sizeof(npy_intp));
   npy_intp *hits = (npy_intp *)malloc(pixel_slots * sizeof(npy_intp));
-  if (image == NULL || samples == NULL || (fill && (median_cache == NULL || fill_medians == NULL)) || mask == NULL || candidate_flags == NULL ||
-      candidates == NULL || hits == NULL)
+  if (image == NULL || samples == NULL ||
+      (fill && (median_cache == NULL || fill_medians == NULL)) ||
+      mask == NULL || candidate_flags == NULL || candidates == NULL || hits == NULL)
   {
     PyErr_NoMemory();
     goto error;
@@ -648,8 +772,6 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
     goto error;
   }
 
-  npy_intp candidate_count = -1;
-  int completed_pass = 0;
   for (npy_intp iteration = 0; (double)iteration < maxiters; iteration++)
   {
     memset(mask, 0, (size_t)image_size * sizeof(npy_bool));
@@ -706,6 +828,7 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
       break;
     }
 
+    TIMER_START(mask_application);
     for (npy_intp i = 0; i < hit_count; i++)
     {
       if (set_output_value(output, hits[i], NAN, image) != 0)
@@ -713,12 +836,14 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
         goto error;
       }
     }
+    TIMER_STOP(mask_application, TIME_MASK_APPLICATION);
 
     if ((double)(iteration + 1) >= maxiters)
     {
       continue;
     }
 
+    TIMER_START(candidate_generation);
     memset(candidate_flags, 0, (size_t)image_size * sizeof(npy_bool));
     npy_intp yhalf = ysize / 2;
     npy_intp xhalf = xsize / 2;
@@ -749,6 +874,7 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
         candidates[candidate_count++] = i;
       }
     }
+    TIMER_STOP(candidate_generation, TIME_CANDIDATE_GENERATION);
     npy_intp footprint =
         (height < ysize ? height : ysize) * (width < xsize ? width : xsize);
     if (candidate_count * footprint >= image_size)
@@ -767,6 +893,7 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
     }
 
     int has_nan = 0;
+    TIMER_START(fill_cache);
     for (npy_intp i = 0; i < image_size; i++)
     {
       if (isnan(image[i]))
@@ -778,10 +905,12 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
         has_nan |= isnan(image[i]);
       }
     }
+    TIMER_STOP(fill_cache, TIME_FILL_CACHE);
 
     while (has_nan)
     {
       has_nan = 0;
+      TIMER_START(fill_median_recompute);
       for (npy_intp y = 0; y < height; y++)
       {
         for (npy_intp x = 0; x < width; x++)
@@ -792,6 +921,8 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
           fill_medians[index] = compute_median(samples, count, image[index]);
         }
       }
+      TIMER_STOP(fill_median_recompute, TIME_FILL_MEDIAN_RECOMPUTE);
+      TIMER_START(fill_writes);
       for (npy_intp i = 0; i < image_size; i++)
       {
         if (isnan(image[i]))
@@ -803,9 +934,11 @@ static PyObject *clip_image(PyObject *self, PyObject *args)
           has_nan |= isnan(image[i]);
         }
       }
+      TIMER_STOP(fill_writes, TIME_FILL_WRITES);
     }
   }
 
+  TIMER_STOP(clip_total, TIME_CLIP_TOTAL);
   free(image);
   free(samples);
   free(median_cache);
@@ -831,10 +964,54 @@ error:
   return NULL;
 }
 
+#if FCLIP_SIGMA_TIMING
+static PyObject *reset_timings(PyObject *self, PyObject *args)
+{
+  memset(operation_timings, 0, sizeof(operation_timings));
+#ifdef __APPLE__
+  mach_timebase_info_data_t timebase;
+  if (mach_timebase_info(&timebase) == KERN_SUCCESS)
+  {
+    timing_seconds_per_tick = 1e-9 * (double)timebase.numer / (double)timebase.denom;
+  }
+#endif
+  timing_enabled = 1;
+  Py_RETURN_NONE;
+}
+
+static PyObject *get_timings(PyObject *self, PyObject *args)
+{
+  timing_enabled = 0;
+  PyObject *result = PyDict_New();
+  if (result == NULL)
+  {
+    return NULL;
+  }
+  for (int i = 0; i < TIME_OPERATION_COUNT; i++)
+  {
+    double seconds = (double)operation_timings[i].ticks * timing_seconds_per_tick;
+    PyObject *value = Py_BuildValue("(dK)", seconds,
+                                    operation_timings[i].calls);
+    if (value == NULL || PyDict_SetItemString(result, timing_names[i], value) != 0)
+    {
+      Py_XDECREF(value);
+      Py_DECREF(result);
+      return NULL;
+    }
+    Py_DECREF(value);
+  }
+  return result;
+}
+#endif
+
 static PyMethodDef methods[] = {
     {"clip_pass", clip_pass, METH_VARARGS, NULL},
     {"median_map", median_map, METH_VARARGS, NULL},
     {"clip_image", clip_image, METH_VARARGS, NULL},
+#if FCLIP_SIGMA_TIMING
+    {"reset_timings", reset_timings, METH_NOARGS, NULL},
+    {"get_timings", get_timings, METH_NOARGS, NULL},
+#endif
     {NULL, NULL, 0, NULL}};
 
 static struct PyModuleDef module = {
