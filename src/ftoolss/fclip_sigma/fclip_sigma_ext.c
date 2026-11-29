@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../sorting/sorting.c"
 
@@ -352,12 +353,13 @@ static PyArrayObject *as_float64_input(PyArrayObject *input)
 static PyObject *clip_pass(PyObject *self, PyObject *args)
 {
   PyArrayObject *input_arg;
+  PyObject *candidate_arg;
   Py_ssize_t xsize, ysize;
   double sigma_lower, sigma_upper;
   int exclude_center, need_medians;
-  if (!PyArg_ParseTuple(args, "O!nnddip", &PyArray_Type, &input_arg, &xsize,
+  if (!PyArg_ParseTuple(args, "O!nnddipO", &PyArray_Type, &input_arg, &xsize,
                         &ysize, &sigma_lower, &sigma_upper, &exclude_center,
-                        &need_medians))
+                        &need_medians, &candidate_arg))
   {
     return NULL;
   }
@@ -368,9 +370,29 @@ static PyObject *clip_pass(PyObject *self, PyObject *args)
     return NULL;
   }
 
+  PyArrayObject *candidate_indices = NULL;
+  if (candidate_arg != Py_None)
+  {
+    candidate_indices = (PyArrayObject *)PyArray_FROM_OTF(
+        candidate_arg, NPY_INTP, NPY_ARRAY_IN_ARRAY);
+    if (candidate_indices == NULL)
+    {
+      Py_DECREF(input);
+      return NULL;
+    }
+    if (PyArray_NDIM(candidate_indices) != 1)
+    {
+      PyErr_SetString(PyExc_ValueError, "candidate indices must be one-dimensional");
+      Py_DECREF(candidate_indices);
+      Py_DECREF(input);
+      return NULL;
+    }
+  }
+
   npy_intp height, width, max_neighbors;
   if (get_array_size(input, xsize, ysize, &height, &width, &max_neighbors) != 0)
   {
+    Py_XDECREF(candidate_indices);
     Py_DECREF(input);
     return NULL;
   }
@@ -384,6 +406,7 @@ static PyObject *clip_pass(PyObject *self, PyObject *args)
   {
     Py_XDECREF(mask);
     Py_XDECREF(medians);
+    Py_XDECREF(candidate_indices);
     Py_DECREF(input);
     return NULL;
   }
@@ -394,6 +417,7 @@ static PyObject *clip_pass(PyObject *self, PyObject *args)
   {
     Py_DECREF(mask);
     Py_XDECREF(medians);
+    Py_XDECREF(candidate_indices);
     Py_DECREF(input);
     PyErr_NoMemory();
     return NULL;
@@ -402,33 +426,61 @@ static PyObject *clip_pass(PyObject *self, PyObject *args)
   const double *image = (const double *)PyArray_DATA(input);
   npy_bool *mask_data = (npy_bool *)PyArray_DATA(mask);
   double *median_data = need_medians ? (double *)PyArray_DATA(medians) : NULL;
-  npy_intp yhalf = ysize / 2;
-  npy_intp xhalf = xsize / 2;
-  for (npy_intp y = 0; y < height; y++)
+  memset(mask_data, 0, (size_t)PyArray_NBYTES(mask));
+  if (candidate_indices == NULL)
   {
-    int complete_rows = y >= yhalf && yhalf <= height - 1 - y;
-    npy_intp x = 0;
-    while (x < width)
+    npy_intp yhalf = ysize / 2;
+    npy_intp xhalf = xsize / 2;
+    for (npy_intp y = 0; y < height; y++)
     {
-      if (complete_rows && x >= xhalf && xhalf <= width - x &&
-          LANES <= width - x - xhalf &&
-          process_lanes(image, height, width, y, x, xsize, ysize,
-                        sigma_lower, sigma_upper, exclude_center,
-                        need_medians, mask_data, median_data, samples))
+      int complete_rows = y >= yhalf && yhalf <= height - 1 - y;
+      npy_intp x = 0;
+      while (x < width)
       {
-        x += LANES;
+        if (complete_rows && x >= xhalf && xhalf <= width - x &&
+            LANES <= width - x - xhalf &&
+            process_lanes(image, height, width, y, x, xsize, ysize,
+                          sigma_lower, sigma_upper, exclude_center,
+                          need_medians, mask_data, median_data, samples))
+        {
+          x += LANES;
+        }
+        else
+        {
+          process_pixel(image, height, width, y, x, xsize, ysize,
+                        sigma_lower, sigma_upper, exclude_center, need_medians,
+                        mask_data, median_data, samples);
+          x++;
+        }
       }
-      else
+    }
+  }
+  else
+  {
+    const npy_intp *indices = (const npy_intp *)PyArray_DATA(candidate_indices);
+    npy_intp image_size = height * width;
+    npy_intp index_count = PyArray_SIZE(candidate_indices);
+    for (npy_intp i = 0; i < index_count; i++)
+    {
+      npy_intp index = indices[i];
+      if (index < 0 || index >= image_size)
       {
-        process_pixel(image, height, width, y, x, xsize, ysize,
-                      sigma_lower, sigma_upper, exclude_center, need_medians,
-                      mask_data, median_data, samples);
-        x++;
+        PyErr_SetString(PyExc_ValueError, "candidate index is outside the input image");
+        free(samples);
+        Py_DECREF(mask);
+        Py_XDECREF(medians);
+        Py_DECREF(candidate_indices);
+        Py_DECREF(input);
+        return NULL;
       }
+      process_pixel(image, height, width, index / width, index % width,
+                    xsize, ysize, sigma_lower, sigma_upper, exclude_center,
+                    need_medians, mask_data, median_data, samples);
     }
   }
 
   free(samples);
+  Py_XDECREF(candidate_indices);
   Py_DECREF(input);
   PyObject *result = PyTuple_New(2);
   if (result == NULL)
@@ -510,9 +562,279 @@ static PyObject *median_map(PyObject *self, PyObject *args)
   return (PyObject *)medians;
 }
 
+static int set_output_value(PyArrayObject *output, npy_intp index,
+                            double value, double *image)
+{
+  char *location = (char *)PyArray_DATA(output) +
+                   index * PyArray_ITEMSIZE(output);
+  PyObject *scalar = PyFloat_FromDouble(value);
+  if (scalar == NULL)
+  {
+    return -1;
+  }
+  int result = PyArray_SETITEM(output, location, scalar);
+  Py_DECREF(scalar);
+  if (result != 0)
+  {
+    return -1;
+  }
+
+  PyObject *stored = PyArray_GETITEM(output, location);
+  if (stored == NULL)
+  {
+    return -1;
+  }
+  image[index] = PyFloat_AsDouble(stored);
+  Py_DECREF(stored);
+  return PyErr_Occurred() ? -1 : 0;
+}
+
+static PyObject *clip_image(PyObject *self, PyObject *args)
+{
+  PyArrayObject *input_arg;
+  Py_ssize_t xsize, ysize;
+  double sigma_lower, sigma_upper, maxiters;
+  int exclude_center, fill;
+  if (!PyArg_ParseTuple(args, "O!nndddip", &PyArray_Type, &input_arg, &xsize,
+                        &ysize, &sigma_lower, &sigma_upper, &maxiters,
+                        &exclude_center, &fill))
+  {
+    return NULL;
+  }
+
+  PyArrayObject *input = as_float64_input(input_arg);
+  if (input == NULL)
+  {
+    return NULL;
+  }
+
+  npy_intp height, width, max_neighbors;
+  if (get_array_size(input, xsize, ysize, &height, &width, &max_neighbors) != 0)
+  {
+    Py_DECREF(input);
+    return NULL;
+  }
+
+  PyArrayObject *output = (PyArrayObject *)PyArray_NewCopy(input_arg, NPY_CORDER);
+  if (output == NULL)
+  {
+    Py_DECREF(input);
+    return NULL;
+  }
+
+  npy_intp image_size = height * width;
+  size_t pixel_slots = image_size > 0 ? (size_t)image_size : 1;
+  size_t sample_slots = max_neighbors > 0 ? (size_t)max_neighbors : 1;
+  double *image = (double *)malloc(pixel_slots * sizeof(double));
+  double *samples = (double *)malloc(sample_slots * sizeof(double));
+  double *median_cache = fill ? (double *)malloc(pixel_slots * sizeof(double)) : NULL;
+  double *fill_medians = fill ? (double *)malloc(pixel_slots * sizeof(double)) : NULL;
+  npy_bool *mask = (npy_bool *)calloc(pixel_slots, sizeof(npy_bool));
+  npy_bool *candidate_flags = (npy_bool *)calloc(pixel_slots, sizeof(npy_bool));
+  npy_intp *candidates = (npy_intp *)malloc(pixel_slots * sizeof(npy_intp));
+  npy_intp *hits = (npy_intp *)malloc(pixel_slots * sizeof(npy_intp));
+  if (image == NULL || samples == NULL || (fill && (median_cache == NULL || fill_medians == NULL)) || mask == NULL || candidate_flags == NULL ||
+      candidates == NULL || hits == NULL)
+  {
+    PyErr_NoMemory();
+    goto error;
+  }
+
+  memcpy(image, PyArray_DATA(input), (size_t)image_size * sizeof(double));
+
+  if (PyTypeNum_ISINTEGER(PyArray_TYPE(output)) && maxiters > 0.0)
+  {
+    PyErr_SetString(PyExc_ValueError, "cannot convert float NaN to integer");
+    goto error;
+  }
+
+  npy_intp candidate_count = -1;
+  int completed_pass = 0;
+  for (npy_intp iteration = 0; (double)iteration < maxiters; iteration++)
+  {
+    memset(mask, 0, (size_t)image_size * sizeof(npy_bool));
+    if (candidate_count < 0)
+    {
+      npy_intp yhalf = ysize / 2;
+      npy_intp xhalf = xsize / 2;
+      for (npy_intp y = 0; y < height; y++)
+      {
+        int complete_rows = y >= yhalf && yhalf <= height - 1 - y;
+        npy_intp x = 0;
+        while (x < width)
+        {
+          if (complete_rows && x >= xhalf && xhalf <= width - x &&
+              LANES <= width - x - xhalf &&
+              process_lanes(image, height, width, y, x, xsize, ysize,
+                            sigma_lower, sigma_upper, exclude_center, fill,
+                            mask, median_cache, samples))
+          {
+            x += LANES;
+          }
+          else
+          {
+            process_pixel(image, height, width, y, x, xsize, ysize,
+                          sigma_lower, sigma_upper, exclude_center, fill,
+                          mask, median_cache, samples);
+            x++;
+          }
+        }
+      }
+    }
+    else
+    {
+      for (npy_intp i = 0; i < candidate_count; i++)
+      {
+        npy_intp index = candidates[i];
+        process_pixel(image, height, width, index / width, index % width,
+                      xsize, ysize, sigma_lower, sigma_upper, exclude_center,
+                      fill, mask, median_cache, samples);
+      }
+    }
+    completed_pass = 1;
+
+    npy_intp hit_count = 0;
+    for (npy_intp i = 0; i < image_size; i++)
+    {
+      if (mask[i])
+      {
+        hits[hit_count++] = i;
+      }
+    }
+    if (hit_count == 0)
+    {
+      break;
+    }
+
+    for (npy_intp i = 0; i < hit_count; i++)
+    {
+      if (set_output_value(output, hits[i], NAN, image) != 0)
+      {
+        goto error;
+      }
+    }
+
+    if ((double)(iteration + 1) >= maxiters)
+    {
+      continue;
+    }
+
+    memset(candidate_flags, 0, (size_t)image_size * sizeof(npy_bool));
+    npy_intp yhalf = ysize / 2;
+    npy_intp xhalf = xsize / 2;
+    for (npy_intp i = 0; i < hit_count; i++)
+    {
+      npy_intp y = hits[i] / width;
+      npy_intp x = hits[i] % width;
+      npy_intp ystart = y > yhalf ? y - yhalf : 0;
+      npy_intp xstart = x > xhalf ? x - xhalf : 0;
+      npy_intp yremaining = height - 1 - y;
+      npy_intp xremaining = width - 1 - x;
+      npy_intp yend = yhalf > yremaining ? height - 1 : y + yhalf;
+      npy_intp xend = xhalf > xremaining ? width - 1 : x + xhalf;
+      for (npy_intp cy = ystart; cy <= yend; cy++)
+      {
+        for (npy_intp cx = xstart; cx <= xend; cx++)
+        {
+          candidate_flags[cy * width + cx] = 1;
+        }
+      }
+    }
+
+    candidate_count = 0;
+    for (npy_intp i = 0; i < image_size; i++)
+    {
+      if (candidate_flags[i])
+      {
+        candidates[candidate_count++] = i;
+      }
+    }
+    npy_intp footprint =
+        (height < ysize ? height : ysize) * (width < xsize ? width : xsize);
+    if (candidate_count * footprint >= image_size)
+    {
+      candidate_count = -1;
+    }
+  }
+
+  if (fill)
+  {
+    if (!completed_pass)
+    {
+      PyErr_SetString(PyExc_UnboundLocalError,
+                      "local variable 'median' referenced before assignment");
+      goto error;
+    }
+
+    int has_nan = 0;
+    for (npy_intp i = 0; i < image_size; i++)
+    {
+      if (isnan(image[i]))
+      {
+        if (set_output_value(output, i, median_cache[i], image) != 0)
+        {
+          goto error;
+        }
+        has_nan |= isnan(image[i]);
+      }
+    }
+
+    while (has_nan)
+    {
+      has_nan = 0;
+      for (npy_intp y = 0; y < height; y++)
+      {
+        for (npy_intp x = 0; x < width; x++)
+        {
+          npy_intp index = y * width + x;
+          npy_intp count = collect_samples(image, height, width, y, x,
+                                           xsize, ysize, exclude_center, samples);
+          fill_medians[index] = compute_median(samples, count, image[index]);
+        }
+      }
+      for (npy_intp i = 0; i < image_size; i++)
+      {
+        if (isnan(image[i]))
+        {
+          if (set_output_value(output, i, fill_medians[i], image) != 0)
+          {
+            goto error;
+          }
+          has_nan |= isnan(image[i]);
+        }
+      }
+    }
+  }
+
+  free(image);
+  free(samples);
+  free(median_cache);
+  free(fill_medians);
+  free(mask);
+  free(candidate_flags);
+  free(candidates);
+  free(hits);
+  Py_DECREF(input);
+  return (PyObject *)output;
+
+error:
+  free(image);
+  free(samples);
+  free(median_cache);
+  free(fill_medians);
+  free(mask);
+  free(candidate_flags);
+  free(candidates);
+  free(hits);
+  Py_XDECREF(output);
+  Py_DECREF(input);
+  return NULL;
+}
+
 static PyMethodDef methods[] = {
     {"clip_pass", clip_pass, METH_VARARGS, NULL},
     {"median_map", median_map, METH_VARARGS, NULL},
+    {"clip_image", clip_image, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL}};
 
 static struct PyModuleDef module = {

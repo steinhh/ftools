@@ -98,3 +98,12 @@ def test_integer_assignment_behavior_matches_sigma_clip():
 def test_only_two_dimensional_input_is_supported():
     with pytest.raises(ValueError, match="2-dimensional"):
         fclip_sigma(np.ones((2, 3, 4)), (3, 3))
+
+
+def test_many_iterations_and_fill_are_owned_by_extension():
+    rng = np.random.default_rng(17)
+    data = rng.normal(100, 8, size=(24, 31)).astype(np.float32)
+    data[8, 12] = 300
+    data[17, 21] = -100
+    data[0, 0] = np.nan
+    assert_matches_reference(data, (3, 3), sigma=2, maxiters=5, fill=True)
