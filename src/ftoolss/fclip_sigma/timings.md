@@ -45,3 +45,15 @@ Change: retained the original two-pass mean/variance arithmetic, initialized mea
 - Compared with the preceding threshold-optimized build, the median stayed at 0.565 ms/call: no measurable end-to-end gain or regression.
 - Correctly scoped final profile: `lane_sum` 18.622 ms, `lane_variance` 10.352 ms, `lane_thresholds` 50.888 ms over 300 instrumented calls. The threshold pass remains the largest target.
 - Exact output parity and 348 hits (1.133%) were unchanged.
+
+## Rust Feature-Subset Impact
+
+Compared the requested workload against an upper-only C run using `sigma_lower=1e100` (same seed/input, size, sigma_upper, and maxiters):
+
+- Two-sided: 348 hits; median 0.576 ms/call.
+- Upper-only behavior: 165 hits; median 0.533 ms/call.
+- 183 additional lower-tail hits; two-sided runtime was about 8.1% higher.
+
+This timing difference includes the extra lower-tail hits and the affected neighborhoods rescanned in later iterations. It does **not** isolate the cost of the lower comparison itself, because the current C loop still evaluates both comparisons in the upper-only proxy. The direct instruction cost is one additional comparison and counter update per neighbor; a rough expectation is a few percent of total runtime, while hit propagation can add more depending on threshold and input distribution.
+
+Other C features add no meaningful work in this benchmark: `exclude_center=False`, `fill=False`, finite generated input, and 2D only. Rust's finite-only filtering differs from C's NaN-only filter when infinities occur, but not for this generated data.
