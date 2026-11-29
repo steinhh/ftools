@@ -89,6 +89,8 @@ def main():
     reference = sigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
     optimized = fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
     np.testing.assert_array_equal(optimized, reference)
+    hit_count = np.count_nonzero(np.isnan(reference) & np.isfinite(image))
+    hit_percentage = 100.0 * hit_count / image.size
 
     sigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
     fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
@@ -104,6 +106,7 @@ def main():
         f"Window: {args.window}x{args.window}; sigma={args.sigma}; maxiters={args.maxiters}"
     )
     print("Output parity: exact")
+    print(f"Hits:         {hit_count} ({hit_percentage:.3f}% of pixels)")
     print(f"sigma_clip:  {reference_seconds * 1e3:.3f} ms/call")
     print(f"fclip_sigma: {optimized_seconds * 1e3:.3f} ms/call")
     print(f"Speedup:     {reference_seconds / optimized_seconds:.2f}x")
