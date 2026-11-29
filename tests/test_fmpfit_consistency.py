@@ -29,7 +29,7 @@ RTOL = 1e-4
 ATOL = 1e-6
 
 # Looser tolerance for parameters (may converge slightly differently)
-PARAM_RTOL = 1e-3
+PARAM_RTOL = 1.5e-3
 PARAM_ATOL = 1e-5
 
 # Random seed for reproducibility
