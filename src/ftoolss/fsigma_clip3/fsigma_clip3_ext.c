@@ -1,13 +1,19 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <numpy/arrayobject.h>
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #include "../sorting/sorting.c"
+
+#define LANES 8
 
 static int validate_window(Py_ssize_t xsize, Py_ssize_t ysize, Py_ssize_t zsize)
 {
@@ -178,6 +184,227 @@ static void process_voxel(const double *image, npy_intp depth,
   }
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+static uint64x2_t finite_mask_neon(float64x2_t values)
+{
+  return vreinterpretq_u64_f64(
+      vcleq_f64(vabsq_f64(values), vdupq_n_f64(DBL_MAX)));
+}
+
+static int process_lanes_3d_neon(const double *image, npy_intp depth,
+                                 npy_intp height, npy_intp width,
+                                 npy_intp z, npy_intp y, npy_intp x,
+                                 double sigma_lower, double sigma_upper,
+                                 int exclude_center, int need_medians,
+                                 npy_bool *mask, double *median_cache,
+                                 double *samples)
+{
+  const npy_intp count = 27 - (exclude_center != 0);
+  double sums[LANES] = {0.0};
+  double means[LANES] = {0.0};
+  double squared_sums[LANES] = {0.0};
+  double stddevs[LANES] = {0.0};
+  double upper_thresholds[LANES] = {0.0};
+  double lower_thresholds[LANES] = {0.0};
+  int valid[LANES];
+  float64x2_t sum_vectors[4];
+  uint64x2_t finite_masks[4];
+  for (int pair = 0; pair < 4; pair++)
+  {
+    sum_vectors[pair] = vdupq_n_f64(0.0);
+    finite_masks[pair] = vdupq_n_u64(UINT64_MAX);
+  }
+
+  for (npy_intp dz = -1; dz <= 1; dz++)
+  {
+    for (npy_intp dy = -1; dy <= 1; dy++)
+    {
+      for (npy_intp dx = -1; dx <= 1; dx++)
+      {
+        if (exclude_center && dz == 0 && dy == 0 && dx == 0)
+        {
+          continue;
+        }
+        const double *row =
+            image + (((z + dz) * height + (y + dy)) * width + x + dx);
+        for (int pair = 0; pair < 4; pair++)
+        {
+          float64x2_t values = vld1q_f64(row + pair * 2);
+          sum_vectors[pair] = vaddq_f64(sum_vectors[pair], values);
+          finite_masks[pair] = vandq_u64(
+              finite_masks[pair], finite_mask_neon(values));
+        }
+      }
+    }
+  }
+  uint64_t finite_flags[LANES];
+  for (int pair = 0; pair < 4; pair++)
+  {
+    vst1q_f64(sums + pair * 2, sum_vectors[pair]);
+    vst1q_u64(finite_flags + pair * 2, finite_masks[pair]);
+  }
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    valid[lane] = finite_flags[lane] != 0 && isfinite(sums[lane]);
+    if (valid[lane])
+    {
+      means[lane] = sums[lane] / (double)count;
+    }
+  }
+
+  float64x2_t mean_vectors[4];
+  float64x2_t variance_vectors[4];
+  for (int pair = 0; pair < 4; pair++)
+  {
+    mean_vectors[pair] = vld1q_f64(means + pair * 2);
+    variance_vectors[pair] = vdupq_n_f64(0.0);
+  }
+  for (npy_intp dz = -1; dz <= 1; dz++)
+  {
+    for (npy_intp dy = -1; dy <= 1; dy++)
+    {
+      for (npy_intp dx = -1; dx <= 1; dx++)
+      {
+        if (exclude_center && dz == 0 && dy == 0 && dx == 0)
+        {
+          continue;
+        }
+        const double *row =
+            image + (((z + dz) * height + (y + dy)) * width + x + dx);
+        for (int pair = 0; pair < 4; pair++)
+        {
+          float64x2_t delta =
+              vsubq_f64(vld1q_f64(row + pair * 2), mean_vectors[pair]);
+          variance_vectors[pair] =
+              vaddq_f64(variance_vectors[pair], vmulq_f64(delta, delta));
+        }
+      }
+    }
+  }
+  for (int pair = 0; pair < 4; pair++)
+  {
+    vst1q_f64(squared_sums + pair * 2, variance_vectors[pair]);
+  }
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    if (valid[lane])
+    {
+      stddevs[lane] = sqrt(squared_sums[lane] / (double)count);
+      if (!isfinite(stddevs[lane]))
+      {
+        valid[lane] = 0;
+      }
+      else
+      {
+        upper_thresholds[lane] = sigma_upper * stddevs[lane];
+        lower_thresholds[lane] = -sigma_lower * stddevs[lane];
+      }
+    }
+  }
+
+  float64x2_t centers[4];
+  float64x2_t upper_limits[4];
+  float64x2_t lower_limits[4];
+  uint64x2_t upper_vectors[4];
+  uint64x2_t lower_vectors[4];
+  for (int pair = 0; pair < 4; pair++)
+  {
+    centers[pair] = vld1q_f64(image + (z * height + y) * width + x + pair * 2);
+    upper_limits[pair] = vld1q_f64(upper_thresholds + pair * 2);
+    lower_limits[pair] = vld1q_f64(lower_thresholds + pair * 2);
+    upper_vectors[pair] = vdupq_n_u64(0);
+    lower_vectors[pair] = vdupq_n_u64(0);
+  }
+  for (npy_intp dz = -1; dz <= 1; dz++)
+  {
+    for (npy_intp dy = -1; dy <= 1; dy++)
+    {
+      for (npy_intp dx = -1; dx <= 1; dx++)
+      {
+        if (exclude_center && dz == 0 && dy == 0 && dx == 0)
+        {
+          continue;
+        }
+        const double *row =
+            image + (((z + dz) * height + (y + dy)) * width + x + dx);
+        for (int pair = 0; pair < 4; pair++)
+        {
+          float64x2_t difference =
+              vsubq_f64(centers[pair], vld1q_f64(row + pair * 2));
+          uint64x2_t upper = vreinterpretq_u64_f64(
+              vcgtq_f64(difference, upper_limits[pair]));
+          uint64x2_t lower = vreinterpretq_u64_f64(
+              vcltq_f64(difference, lower_limits[pair]));
+          upper_vectors[pair] =
+              vaddq_u64(upper_vectors[pair], vshrq_n_u64(upper, 63));
+          lower_vectors[pair] =
+              vaddq_u64(lower_vectors[pair], vshrq_n_u64(lower, 63));
+        }
+      }
+    }
+  }
+  npy_intp upper_counts[LANES];
+  npy_intp lower_counts[LANES];
+  uint64_t pair_counts[2];
+  for (int pair = 0; pair < 4; pair++)
+  {
+    vst1q_u64(pair_counts, upper_vectors[pair]);
+    upper_counts[pair * 2] = (npy_intp)pair_counts[0];
+    upper_counts[pair * 2 + 1] = (npy_intp)pair_counts[1];
+    vst1q_u64(pair_counts, lower_vectors[pair]);
+    lower_counts[pair * 2] = (npy_intp)pair_counts[0];
+    lower_counts[pair * 2 + 1] = (npy_intp)pair_counts[1];
+  }
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    npy_intp voxel_x = x + lane;
+    if (!valid[lane])
+    {
+      process_voxel(image, depth, height, width, z, y, voxel_x,
+                    3, 3, 3, sigma_lower, sigma_upper, exclude_center,
+                    need_medians, mask, median_cache, samples);
+      continue;
+    }
+
+    npy_intp upper_tie = count % 2 == 0 && upper_counts[lane] == count / 2;
+    npy_intp lower_tie = count % 2 == 0 && lower_counts[lane] == count / 2;
+    int hit = (!upper_tie && upper_counts[lane] > count / 2) ||
+              (!lower_tie && lower_counts[lane] > count / 2);
+    npy_intp index = (z * height + y) * width + voxel_x;
+    double center = image[index];
+    int median_ready = 0;
+    double median = NAN;
+    if (upper_tie || lower_tie)
+    {
+      npy_intp sample_count = collect_samples(
+          image, depth, height, width, z, y, voxel_x, 3, 3, 3,
+          exclude_center, samples);
+      median = compute_median(samples, sample_count, center);
+      median_ready = 1;
+      double difference = center - median;
+      if ((upper_tie && difference > upper_thresholds[lane]) ||
+          (lower_tie && difference < lower_thresholds[lane]))
+      {
+        hit = 1;
+      }
+    }
+    mask[index] = hit;
+    if (need_medians && (isnan(center) || hit))
+    {
+      if (!median_ready)
+      {
+        npy_intp sample_count = collect_samples(
+            image, depth, height, width, z, y, voxel_x, 3, 3, 3,
+            exclude_center, samples);
+        median = compute_median(samples, sample_count, center);
+      }
+      median_cache[index] = median;
+    }
+  }
+  return 1;
+}
+#endif
+
 static int set_output_value(PyArrayObject *output, npy_intp index,
                             double value, double *image)
 {
@@ -279,11 +506,28 @@ static PyObject *clip_image3(PyObject *self, PyObject *args)
       {
         for (npy_intp y = 0; y < height; y++)
         {
-          for (npy_intp x = 0; x < width; x++)
+          npy_intp x = 0;
+          while (x < width)
           {
+            int interior = z > 0 && z < depth - 1 &&
+                           y > 0 && y < height - 1 &&
+                           x > 0 && x + LANES < width;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            if (xsize == 3 && ysize == 3 && zsize == 3 && interior &&
+                process_lanes_3d_neon(image, depth, height, width, z, y, x,
+                                      sigma_lower, sigma_upper, exclude_center,
+                                      fill, mask, median_cache, samples))
+            {
+              x += LANES;
+              continue;
+            }
+#else
+            (void)interior;
+#endif
             process_voxel(image, depth, height, width, z, y, x,
                           xsize, ysize, zsize, sigma_lower, sigma_upper,
                           exclude_center, fill, mask, median_cache, samples);
+            x++;
           }
         }
       }

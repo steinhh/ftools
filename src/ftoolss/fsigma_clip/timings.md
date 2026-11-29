@@ -99,3 +99,12 @@ The direct NEON path is retained for ARM64 3x3 interior blocks. The sliding-load
 Added `python -m ftoolss.fsigma_clip3.benchmark_fsigma_clip3` for parity-checked 3D comparisons. Default workload is 32x64x64 float64 with a 3x3x3 window; it supports `--shape DEPTH ROWS COLS`, `--window`, `--sigma`, `--maxiters`, `--dtype`, `--repeat`, `--number`, `--runs`, and `--seed`.
 
 Smoke benchmark with `--repeat 3 --runs 2 --number 1`: exact parity, 410 hits (0.313%), median `sigma_clip` 21.889 ms/call, `fsigma_clip` 7.740 ms/call, 2.83x.
+
+## 3D ARM64 NEON
+
+Added an 8-voxel NEON block path for full interior 3x3x3 windows. It vectorizes neighborhood sums, stable variance accumulation, and both threshold counts; boundaries, non-finite neighborhoods, other window sizes, and candidate rescans retain the scalar path.
+
+- Default 32x64x64 benchmark, 3x3x3, sigma=3, one pass: exact parity, 410 hits (0.313%).
+- Scalar baseline: 7.684 ms/call median across two runs.
+- NEON: 3.139 ms/call median across two runs, 2.45x faster than scalar and 7.07x faster than `sigma_clip`.
+- Full suite: 262 passed; Pylance and diff checks clean.
