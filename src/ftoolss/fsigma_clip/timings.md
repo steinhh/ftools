@@ -93,3 +93,9 @@ Final repeated run with the general NEON path (`--repeat=10 --runs=3`):
 - Full suite: 251 passed.
 
 The direct NEON path is retained for ARM64 3x3 interior blocks. The sliding-load specialization remains disabled; it added shuffle/setup work and lost to the simpler vector loop on this CPU. Other architectures continue to use the portable implementation.
+
+## 3D Benchmark
+
+Added `python -m ftoolss.fsigma_clip3.benchmark_fsigma_clip3` for parity-checked 3D comparisons. Default workload is 32x64x64 float64 with a 3x3x3 window; it supports `--shape DEPTH ROWS COLS`, `--window`, `--sigma`, `--maxiters`, `--dtype`, `--repeat`, `--number`, `--runs`, and `--seed`.
+
+Smoke benchmark with `--repeat 3 --runs 2 --number 1`: exact parity, 410 hits (0.313%), median `sigma_clip` 21.889 ms/call, `fsigma_clip` 7.740 ms/call, 2.83x.

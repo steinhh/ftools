@@ -8,7 +8,7 @@ def normalize_clip_window(size, ndim):
         raise ValueError("fsigma_clip supports only 2D and 3D arrays")
     if isinstance(size, np.ndarray):
         size = tuple(size.tolist())
-    if type(size) is not tuple:
+    if not isinstance(size, tuple):
         size = (size,) * ndim
     if len(size) != ndim:
         raise ValueError(f"size must contain {ndim} window dimensions")

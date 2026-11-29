@@ -75,6 +75,12 @@ clipped_cube = fsigma_clip(cube, (3, 3, 3), sigma=2.5)
 clipped_cube_direct = fsigma_clip3(cube, (3, 3, 3), sigma=2.5)
 ```
 
+Compare 3D sigma-clipping performance and verify exact output parity:
+
+```bash
+python -m ftoolss.fsigma_clip3.benchmark_fsigma_clip3 --shape 32 64 64 --window 3
+```
+
 ### Curve Fitting (fmpfit)
 
 Single-spectrum fitting with auto dtype dispatch:
