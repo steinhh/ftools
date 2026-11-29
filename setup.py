@@ -57,6 +57,12 @@ ext_modules = [
         extra_compile_args=["-O3"],
     ),
     Extension(
+        "ftoolss.fsigma_clip3.fsigma_clip3_ext",
+        sources=[os.path.join("src", "ftoolss", "fsigma_clip3", "fsigma_clip3_ext.c")],
+        include_dirs=include_dirs,
+        extra_compile_args=["-O3"],
+    ),
+    Extension(
         "ftoolss.fmedian.fmedian_ext",
         sources=[os.path.join("src", "ftoolss", "fmedian", "fmedian_ext.c")],
         include_dirs=include_dirs,
@@ -177,7 +183,7 @@ setup(
     # Version 6.1.x adds this message (testing on Linux)
     # Version 6.1.18 fixes pre-commit hook
     # Version 7.0.x will add superfast sigma clipping
-    version="7.0.4",
+    version="7.0.5",
     description="Small C extensions for local image filters (fmedian, fsigma)",
     long_description=read_readme(),
     long_description_content_type="text/markdown",

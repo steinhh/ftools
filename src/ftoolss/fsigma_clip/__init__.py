@@ -2,24 +2,8 @@
 
 import numpy as np
 
+from .._clip_window import normalize_clip_window
 from .fsigma_clip_ext import clip_image as _clip_image
-
-
-def _normalize_size(size, ndim):
-    if isinstance(size, np.ndarray):
-        size = tuple(size.tolist())
-    if type(size) is not tuple:
-        size = (size,) * ndim
-    if ndim != 2:
-        raise ValueError("fsigma_clip supports only 2-dimensional arrays")
-    if len(size) != 2:
-        raise ValueError("size must contain two window dimensions for 2D input")
-
-    xsize, ysize = (int(value) for value in size)
-    for name, value in (("xsize", xsize), ("ysize", ysize)):
-        if value <= 0 or value % 2 == 0:
-            raise ValueError(f"{name} must be a positive odd number, got {value}")
-    return xsize, ysize
 
 
 def fsigma_clip(
@@ -33,9 +17,9 @@ def fsigma_clip(
     exclude_center=False,
     fill=False,
 ):
-    """Apply iterative sigma clipping to a 2D array."""
+    """Apply iterative sigma clipping to a 2D image or 3D cube."""
     input_array = np.asarray(data)
-    xsize, ysize = _normalize_size(size, input_array.ndim)
+    window = normalize_clip_window(size, input_array.ndim)
 
     sigma_lower = sigma_lower or sigma
     sigma_upper = sigma_upper or sigma
@@ -43,15 +27,28 @@ def fsigma_clip(
     lower_value = float(sigma_lower)
     upper_value = float(sigma_upper)
     exclude_value = int(exclude_center)
-    return _clip_image(
+    if input_array.ndim == 2:
+        return _clip_image(
+            input_array,
+            window[0],
+            window[1],
+            lower_value,
+            upper_value,
+            float(maxiters),
+            exclude_value,
+            bool(fill),
+        )
+
+    from ..fsigma_clip3 import fsigma_clip3
+
+    return fsigma_clip3(
         input_array,
-        xsize,
-        ysize,
-        lower_value,
-        upper_value,
-        float(maxiters),
-        exclude_value,
-        bool(fill),
+        window,
+        sigma_lower=lower_value,
+        sigma_upper=upper_value,
+        maxiters=float(maxiters),
+        exclude_center=bool(exclude_value),
+        fill=fill,
     )
 
 

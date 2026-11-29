@@ -95,9 +95,10 @@ def test_integer_assignment_behavior_matches_sigma_clip():
         fsigma_clip(data, (3, 3), sigma=2, maxiters=1)
 
 
-def test_only_two_dimensional_input_is_supported():
-    with pytest.raises(ValueError, match="2-dimensional"):
-        fsigma_clip(np.ones((2, 3, 4)), (3, 3))
+@pytest.mark.parametrize("shape", [(10,), (2, 3, 4, 5)])
+def test_only_two_or_three_dimensional_input_is_supported(shape):
+    with pytest.raises(ValueError, match="2D and 3D"):
+        fsigma_clip(np.ones(shape), 3)
 
 
 def test_many_iterations_and_fill_are_owned_by_extension():

@@ -19,6 +19,7 @@ from .fmpfit import (
 from .fsigma import fsigma as _fsigma2d
 from .fsigma3 import fsigma3 as _fsigma3d
 from .fsigma_clip import fsigma_clip
+from .fsigma_clip3 import fsigma_clip3
 from .sigma_clip import __all__ as _sigma_clip_all  # for packaging tools
 from .sigma_clip import sigma_clip
 
@@ -137,6 +138,7 @@ __all__ = [
     "fmedian3d",
     "fsigma3d",
     "fsigma_clip",
+    "fsigma_clip3",
     "fmpfit_pywrap",
     "fmpfit_f64_pywrap",
     "fmpfit_f32_pywrap",
