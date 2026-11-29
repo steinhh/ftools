@@ -55,19 +55,19 @@ def sigma_clip(
     iteration = 0
     while nchanged != 0 and (iteration < maxiters):
         iteration += 1
-        center = fmedian(output, size, exclude_center=exclude_center)
+        median = fmedian(output, size, exclude_center=exclude_center)
         stddev = fsigma(output, size, exclude_center=exclude_center)
-        diff = output - center
+        diff = output - median
         new_mask = (diff > sigma_upper * stddev) | (diff < -sigma_lower * stddev)
         output[new_mask] = np.nan
         nchanged = np.count_nonzero(new_mask)
     if fill:
         nan = np.isnan(output)
-        output[nan] = center[nan]  # Last value for center used for filling
-        # There is a chance that the fmedian() center value was also NaN, we need to
+        output[nan] = median[nan]  # Last value for median used for filling
+        # There is a chance that the fmedian() median value was also NaN, we need to
         # iteratively fill those as well
         while np.any(np.isnan(output)):
-            center = fmedian(output, size, exclude_center=exclude_center)
-            output[np.isnan(output)] = center[np.isnan(output)]
+            median = fmedian(output, size, exclude_center=exclude_center)
+            output[np.isnan(output)] = median[np.isnan(output)]
 
     return output
