@@ -57,3 +57,39 @@ Compared the requested workload against an upper-only C run using `sigma_lower=1
 This timing difference includes the extra lower-tail hits and the affected neighborhoods rescanned in later iterations. It does **not** isolate the cost of the lower comparison itself, because the current C loop still evaluates both comparisons in the upper-only proxy. The direct instruction cost is one additional comparison and counter update per neighbor; a rough expectation is a few percent of total runtime, while hit propagation can add more depending on threshold and input distribution.
 
 Other C features add no meaningful work in this benchmark: `exclude_center=False`, `fill=False`, finite generated input, and 2D only. Rust's finite-only filtering differs from C's NaN-only filter when infinities occur, but not for this generated data.
+
+## Architecture-Specific Options
+
+The active Python/extension ABI is macOS `arm64`; `fclip_sigma` currently builds with `-O3` and no architecture-specific flags. The Rust `row_avx2` path is x86-only; on this host the relevant SIMD target is ARM NEON/Advanced SIMD.
+
+1. **Check and improve NEON vectorization first.** `lane_thresholds` is still the largest measured block (50.888 ms over 300 instrumented calls in the prior correctly scoped profile). Inspect Clang's vectorization remarks/assembly, then prototype NEON comparison masks and lane counters if the compiler is leaving scalar loops. Preserve strict `>`/`<`, NaN/Inf fallback, and tie behavior. Keep a portable scalar path for non-ARM builds.
+2. **Reuse overlapping window data.** Adjacent 3x3 windows share six of nine samples. A row/tile kernel could reuse loads for sums, variance, and threshold counts, but adds complexity around candidate lists and finite-value fallbacks. Benchmark larger images too; setup overhead can outweigh gains on 160x192.
+3. **Parallelize rows only for larger arrays.** The current C scan is serial, while Rust uses Rayon. A small thread pool or platform dispatch may help megapixel images, but likely costs more than it saves for this benchmark. Timing counters would also need per-thread accumulation to avoid races.
+4. **Consider Accelerate for larger windows.** vDSP-style box reductions may help larger kernels, but API/setup overhead and exact population-variance/parity requirements make this lower priority than fused NEON or sliding-window reuse for 3x3.
+
+ARM-specific kernels are tested below; other architecture options remain exploratory.
+
+## 1024x1024 ARM64 Baseline
+
+Workload: `--sigma=2.5 --window=3 --maxiters=5 --shape 1024 1024 --repeat=5 --profile-c`; active extension ABI is macOS arm64.
+
+- Output parity: exact; 11,585 hits (1.105%).
+- Unprofiled: `fclip_sigma` 19.499 ms/call; `sigma_clip` 144.277 ms/call; 7.40x.
+- Profile over 15 calls: `lane_thresholds` 89.654 ms, `lane_sum` 33.266 ms, `lane_variance` 18.478 ms.
+- `clip_total` was 350.862 ms instrumented (23.391 ms/call); use the unprofiled timing for performance comparisons.
+
+## ARM NEON and Sliding-Load Trial
+
+Added AArch64 NEON lane arithmetic/comparisons with a portable scalar fallback. On the 1024x1024 workload, exact parity held and unprofiled `fclip_sigma` improved from 19.499 to 14.880 ms/call (7.40x to 9.60x over `sigma_clip`).
+
+A specialized sliding-load 3x3 NEON kernel then measured 16.475 ms/call median across three runs, slower than the simpler NEON path. It remains compiled out by default using `FCLIP_SIGMA_SLIDING_NEON=0`; the general NEON kernel is active.
+
+Final repeated run with the general NEON path (`--repeat=10 --runs=3`):
+
+- Median `fclip_sigma`: 15.164 ms/call; `sigma_clip`: 147.426 ms/call; 9.72x.
+- Output parity remained exact; hit count remained 11,585 (1.105%).
+- Relative to the scalar-lane baseline, `fclip_sigma` improved 22.2% (19.499 -> 15.164 ms/call).
+- The NEON threshold profile block fell from 89.654 to 23.646 ms over 15 calls (-73.6%); sum and variance blocks changed less.
+- Full suite: 251 passed.
+
+The direct NEON path is retained for ARM64 3x3 interior blocks. The sliding-load specialization remains disabled; it added shuffle/setup work and lost to the simpler vector loop on this CPU. Other architectures continue to use the portable implementation.

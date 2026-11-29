@@ -21,15 +21,15 @@ def _parse_args():
         "--shape",
         type=int,
         nargs=2,
-        default=(160, 192),
+        default=(1024, 1024),
         metavar=("ROWS", "COLS"),
-        help="image dimensions (default: 160 192)",
+        help="image dimensions (default: 1024 1024)",
     )
     parser.add_argument(
         "--window",
         type=int,
-        default=5,
-        help="square neighborhood width (must be positive and odd; default: 5)",
+        default=3,
+        help="square neighborhood width (must be positive and odd; default: 3)",
     )
     parser.add_argument("--sigma", type=float, default=3.0, help="clip threshold")
     parser.add_argument(
