@@ -49,14 +49,20 @@ def _parse_args():
         default=3,
         help="calls per timing sample (default: 3)",
     )
+    parser.add_argument(
+        "--runs",
+        type=int,
+        default=1,
+        help="number of complete benchmark runs (default: 1)",
+    )
     parser.add_argument("--seed", type=int, default=42, help="random seed")
     args = parser.parse_args()
     if any(dimension <= 0 for dimension in args.shape):
         parser.error("shape dimensions must be positive")
     if args.window <= 0 or args.window % 2 == 0:
         parser.error("window must be a positive odd integer")
-    if args.maxiters <= 0 or args.repeat <= 0 or args.number <= 0:
-        parser.error("maxiters, repeat, and number must be positive")
+    if args.maxiters <= 0 or args.repeat <= 0 or args.number <= 0 or args.runs <= 0:
+        parser.error("maxiters, repeat, number, and runs must be positive")
     return args
 
 
@@ -80,12 +86,7 @@ def _time_calls(function, image, size, sigma, maxiters, repeat, number):
     return float(np.median(samples))
 
 
-def main():
-    args = _parse_args()
-    dtype = np.dtype(args.dtype)
-    image = _make_image(tuple(args.shape), dtype, args.seed)
-    size = (args.window, args.window)
-
+def _benchmark_once(image, size, args):
     reference = sigma_clip(image, size, sigma=args.sigma, maxiters=args.maxiters)
     optimized = fclip_sigma(image, size, sigma=args.sigma, maxiters=args.maxiters)
     np.testing.assert_array_equal(optimized, reference)
@@ -100,16 +101,42 @@ def main():
     optimized_seconds = _time_calls(
         fclip_sigma, image, size, args.sigma, args.maxiters, args.repeat, args.number
     )
+    return reference_seconds, optimized_seconds, hit_count, hit_percentage
+
+
+def main():
+    args = _parse_args()
+    dtype = np.dtype(args.dtype)
+    image = _make_image(tuple(args.shape), dtype, args.seed)
+    size = (args.window, args.window)
 
     print(f"Image: {args.shape[0]}x{args.shape[1]} {args.dtype}")
     print(
         f"Window: {args.window}x{args.window}; sigma={args.sigma}; maxiters={args.maxiters}"
     )
-    print("Output parity: exact")
-    print(f"Hits:         {hit_count} ({hit_percentage:.3f}% of pixels)")
-    print(f"sigma_clip:  {reference_seconds * 1e3:.3f} ms/call")
-    print(f"fclip_sigma: {optimized_seconds * 1e3:.3f} ms/call")
-    print(f"Speedup:     {reference_seconds / optimized_seconds:.2f}x")
+    print(
+        f"Runs: {args.runs}; timing samples/run: {args.repeat}; calls/sample: {args.number}"
+    )
+    reference_times = []
+    optimized_times = []
+    for run in range(args.runs):
+        reference_seconds, optimized_seconds, hit_count, hit_percentage = (
+            _benchmark_once(image, size, args)
+        )
+        reference_times.append(reference_seconds)
+        optimized_times.append(optimized_seconds)
+        print(f"Run {run + 1}/{args.runs}: output parity exact")
+        print(f"  Hits:         {hit_count} ({hit_percentage:.3f}% of pixels)")
+        print(f"  sigma_clip:  {reference_seconds * 1e3:.3f} ms/call")
+        print(f"  fclip_sigma: {optimized_seconds * 1e3:.3f} ms/call")
+        print(f"  Speedup:     {reference_seconds / optimized_seconds:.2f}x")
+
+    median_reference = float(np.median(reference_times))
+    median_optimized = float(np.median(optimized_times))
+    print("Median across runs:")
+    print(f"  sigma_clip:  {median_reference * 1e3:.3f} ms/call")
+    print(f"  fclip_sigma: {median_optimized * 1e3:.3f} ms/call")
+    print(f"  Speedup:     {median_reference / median_optimized:.2f}x")
 
 
 if __name__ == "__main__":
