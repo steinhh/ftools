@@ -16,7 +16,7 @@ def sigma_clip(
     Performs sigma-clipping of the input array.
 
     Parameters
-     ----------
+    ----------
     data: numpy.ndarray
         Input array
     size: int or tuple[int]
@@ -32,8 +32,10 @@ def sigma_clip(
         Maximum number of iterations to perform
     exclude_center: bool
         Whether to exclude the center pixel when computing the local median and standard deviation.
-         This is useful when the center pixel is expected to be an outlier (e.g. a cosmic ray) and
-         would bias the local statistics.
+        This is useful when the center pixel is expected to be an outlier (e.g. a cosmic ray) and
+        would bias the local statistics.
+    fill: bool
+        Whether to fill the clipped pixels with the estimated value of the center of the local intensity distribution (default is False)
 
     Returns
     -------
@@ -53,6 +55,7 @@ def sigma_clip(
     maxiters = maxiters or np.inf
     nchanged = 1
     iteration = 0
+    median = ()  # Prevent warning about uninitialized variable
     while nchanged != 0 and (iteration < maxiters):
         iteration += 1
         median = fmedian(output, size, exclude_center=exclude_center)
