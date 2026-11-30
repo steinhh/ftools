@@ -7,6 +7,15 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define FSIGMA_CLIP_AVX2 1
+#define FSIGMA_CLIP_AVX2_TARGET __attribute__((target("avx2")))
+static int fsigma_clip_avx2_available = 0;
+#else
+#define FSIGMA_CLIP_AVX2 0
+#define FSIGMA_CLIP_AVX2_TARGET
+#endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -537,6 +546,198 @@ static int process_lanes_3x3_neon(const double *image, npy_intp height,
 }
 #endif
 
+#if FSIGMA_CLIP_AVX2
+FSIGMA_CLIP_AVX2_TARGET
+static int process_lanes_avx2(const double *image, npy_intp height,
+                              npy_intp width, npy_intp y, npy_intp x,
+                              Py_ssize_t xsize, Py_ssize_t ysize,
+                              double sigma_lower, double sigma_upper,
+                              int exclude_center, int need_medians,
+                              npy_bool *mask_data, double *median_data,
+                              double *samples)
+{
+  const npy_intp count =
+      (npy_intp)xsize * (npy_intp)ysize - (exclude_center != 0);
+  if (count <= 0)
+  {
+    return 0;
+  }
+
+  double sums[LANES] = {0.0};
+  double means[LANES] = {0.0};
+  double squared_sums[LANES] = {0.0};
+  double stddevs[LANES] = {0.0};
+  double upper_thresholds[LANES] = {0.0};
+  double lower_thresholds[LANES] = {0.0};
+  int valid[LANES] = {0};
+  __m256d sum_vectors[2] = {_mm256_setzero_pd(), _mm256_setzero_pd()};
+  __m256d finite_masks[2] = {
+      _mm256_castsi256_pd(_mm256_set1_epi64x(-1)),
+      _mm256_castsi256_pd(_mm256_set1_epi64x(-1))};
+  const __m256d sign_mask = _mm256_set1_pd(-0.0);
+  const __m256d finite_limit = _mm256_set1_pd(DBL_MAX);
+  const npy_intp yhalf = ysize / 2;
+  const npy_intp xhalf = xsize / 2;
+
+  TIMER_START(lane_sum);
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int vector = 0; vector < 2; vector++)
+      {
+        __m256d values = _mm256_loadu_pd(row + vector * 4);
+        sum_vectors[vector] = _mm256_add_pd(sum_vectors[vector], values);
+        __m256d absolute_values = _mm256_andnot_pd(sign_mask, values);
+        __m256d finite =
+            _mm256_cmp_pd(absolute_values, finite_limit, _CMP_LE_OQ);
+        finite_masks[vector] =
+            _mm256_and_pd(finite_masks[vector], finite);
+      }
+    }
+  }
+  for (int vector = 0; vector < 2; vector++)
+  {
+    _mm256_storeu_pd(sums + vector * 4, sum_vectors[vector]);
+    int finite_lanes = _mm256_movemask_pd(finite_masks[vector]);
+    for (int lane = 0; lane < 4; lane++)
+    {
+      npy_intp index = vector * 4 + lane;
+      valid[index] = (finite_lanes & (1 << lane)) != 0 &&
+                     isfinite(sums[index]);
+      if (valid[index])
+      {
+        means[index] = sums[index] / (double)count;
+      }
+    }
+  }
+  TIMER_STOP(lane_sum, TIME_LANE_SUM);
+
+  __m256d mean_vectors[2] = {
+      _mm256_loadu_pd(means), _mm256_loadu_pd(means + 4)};
+  __m256d variance_vectors[2] = {
+      _mm256_setzero_pd(), _mm256_setzero_pd()};
+  TIMER_START(lane_variance);
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int vector = 0; vector < 2; vector++)
+      {
+        __m256d delta =
+            _mm256_sub_pd(_mm256_loadu_pd(row + vector * 4),
+                          mean_vectors[vector]);
+        __m256d squared = _mm256_mul_pd(delta, delta);
+        variance_vectors[vector] =
+            _mm256_add_pd(variance_vectors[vector], squared);
+      }
+    }
+  }
+  _mm256_storeu_pd(squared_sums, variance_vectors[0]);
+  _mm256_storeu_pd(squared_sums + 4, variance_vectors[1]);
+  TIMER_STOP(lane_variance, TIME_LANE_VARIANCE);
+
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    if (valid[lane])
+    {
+      stddevs[lane] = sqrt(squared_sums[lane] / (double)count);
+      if (!isfinite(stddevs[lane]))
+      {
+        valid[lane] = 0;
+      }
+      else
+      {
+        upper_thresholds[lane] = sigma_upper * stddevs[lane];
+        lower_thresholds[lane] = -sigma_lower * stddevs[lane];
+      }
+    }
+  }
+
+  __m256d centers[2] = {
+      _mm256_loadu_pd(image + y * width + x),
+      _mm256_loadu_pd(image + y * width + x + 4)};
+  __m256d upper_limits[2] = {
+      _mm256_loadu_pd(upper_thresholds),
+      _mm256_loadu_pd(upper_thresholds + 4)};
+  __m256d lower_limits[2] = {
+      _mm256_loadu_pd(lower_thresholds),
+      _mm256_loadu_pd(lower_thresholds + 4)};
+  __m256i upper_counts[2] = {
+      _mm256_setzero_si256(), _mm256_setzero_si256()};
+  __m256i lower_counts[2] = {
+      _mm256_setzero_si256(), _mm256_setzero_si256()};
+  const __m256i one = _mm256_set1_epi64x(1);
+
+  TIMER_START(lane_thresholds);
+  for (npy_intp dy = -yhalf; dy <= yhalf; dy++)
+  {
+    for (npy_intp dx = -xhalf; dx <= xhalf; dx++)
+    {
+      if (exclude_center && dy == 0 && dx == 0)
+      {
+        continue;
+      }
+      const double *row = image + (y + dy) * width + x + dx;
+      for (int vector = 0; vector < 2; vector++)
+      {
+        __m256d difference =
+            _mm256_sub_pd(centers[vector],
+                          _mm256_loadu_pd(row + vector * 4));
+        __m256d greater =
+            _mm256_cmp_pd(difference, upper_limits[vector], _CMP_GT_OQ);
+        __m256d less =
+            _mm256_cmp_pd(difference, lower_limits[vector], _CMP_LT_OQ);
+        upper_counts[vector] = _mm256_add_epi64(
+            upper_counts[vector],
+            _mm256_and_si256(_mm256_castpd_si256(greater), one));
+        lower_counts[vector] = _mm256_add_epi64(
+            lower_counts[vector], _mm256_and_si256(_mm256_castpd_si256(less), one));
+      }
+    }
+  }
+
+  uint64_t upper_count_values[LANES];
+  uint64_t lower_count_values[LANES];
+  _mm256_storeu_si256((__m256i *)upper_count_values, upper_counts[0]);
+  _mm256_storeu_si256((__m256i *)(upper_count_values + 4), upper_counts[1]);
+  _mm256_storeu_si256((__m256i *)lower_count_values, lower_counts[0]);
+  _mm256_storeu_si256((__m256i *)(lower_count_values + 4), lower_counts[1]);
+  TIMER_STOP(lane_thresholds, TIME_LANE_THRESHOLDS);
+
+  for (int lane = 0; lane < LANES; lane++)
+  {
+    npy_intp pixel_x = x + lane;
+    if (!valid[lane])
+    {
+      process_pixel(image, height, width, y, pixel_x, xsize, ysize,
+                    sigma_lower, sigma_upper, exclude_center, need_medians,
+                    mask_data, median_data, samples);
+    }
+    else
+    {
+      record_result(image, height, width, y, pixel_x, xsize, ysize,
+                    exclude_center, upper_thresholds[lane],
+                    lower_thresholds[lane], count,
+                    (npy_intp)upper_count_values[lane],
+                    (npy_intp)lower_count_values[lane], need_medians,
+                    mask_data, median_data, samples, 0);
+    }
+  }
+  return 1;
+}
+#endif
+
 static int process_lanes(const double *image, npy_intp height, npy_intp width,
                          npy_intp y, npy_intp x, Py_ssize_t xsize,
                          Py_ssize_t ysize, double sigma_lower,
@@ -544,6 +745,14 @@ static int process_lanes(const double *image, npy_intp height, npy_intp width,
                          int need_medians, npy_bool *mask_data,
                          double *median_data, double *samples)
 {
+#if FSIGMA_CLIP_AVX2
+  if (fsigma_clip_avx2_available)
+  {
+    return process_lanes_avx2(image, height, width, y, x, xsize, ysize,
+                              sigma_lower, sigma_upper, exclude_center,
+                              need_medians, mask_data, median_data, samples);
+  }
+#endif
 #if defined(__aarch64__) && defined(__ARM_NEON) && FSIGMA_CLIP_SLIDING_NEON
   if (xsize == 3 && ysize == 3)
   {
@@ -1412,5 +1621,9 @@ static struct PyModuleDef module = {
 PyMODINIT_FUNC PyInit_fsigma_clip_ext(void)
 {
   import_array();
+#if FSIGMA_CLIP_AVX2
+  __builtin_cpu_init();
+  fsigma_clip_avx2_available = __builtin_cpu_supports("avx2");
+#endif
   return PyModule_Create(&module);
 }

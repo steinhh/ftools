@@ -94,6 +94,12 @@ Final repeated run with the general NEON path (`--repeat=10 --runs=3`):
 
 The direct NEON path is retained for ARM64 3x3 interior blocks. The sliding-load specialization remains disabled; it added shuffle/setup work and lost to the simpler vector loop on this CPU. Other architectures continue to use the portable implementation.
 
+## x86_64 AVX2
+
+Added a runtime-dispatched AVX2 lane kernel for x86_64 GCC/Clang builds. It vectorizes neighborhood sums, stable variance accumulation, and threshold counts, while retaining the scalar path on CPUs without AVX2.
+
+On an AMD EPYC 7262, the 1024x1024 3x3 benchmark (`sigma=2.5`, one pass, five timing samples, two calls per sample, three runs) preserved exact output parity and 11,329 hits (1.080%). Median unprofiled `fsigma_clip` time improved from 38.173 to 24.725 ms/call (35.2% faster).
+
 ## 3D Benchmark
 
 Added `python -m ftoolss.fsigma_clip3.benchmark_fsigma_clip3` for parity-checked 3D comparisons. Default workload is 32x64x64 float64 with a 3x3x3 window; it supports `--shape DEPTH ROWS COLS`, `--window`, `--sigma`, `--maxiters`, `--dtype`, `--repeat`, `--number`, `--runs`, and `--seed`.

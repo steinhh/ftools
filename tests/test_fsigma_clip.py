@@ -63,6 +63,24 @@ def test_lane_even_neighborhood_tie_uses_exact_median():
 
 
 @pytest.mark.parametrize("exclude_center", [False, True])
+def test_vector_lanes_with_nonfinite_neighbors_match_reference(exclude_center):
+    rng = np.random.default_rng(23)
+    data = rng.normal(100, 8, size=(17, 25))
+    data[4, 3] = np.nan
+    data[5, 12] = np.inf
+    data[6, 18] = -np.inf
+
+    assert_matches_reference(
+        data,
+        (3, 3),
+        sigma_lower=2,
+        sigma_upper=1.5,
+        maxiters=3,
+        exclude_center=exclude_center,
+    )
+
+
+@pytest.mark.parametrize("exclude_center", [False, True])
 @pytest.mark.parametrize("fill", [False, True])
 def test_nan_inf_edges_and_fill_match(exclude_center, fill):
     data = np.array(
