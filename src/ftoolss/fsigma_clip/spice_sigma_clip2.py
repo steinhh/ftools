@@ -1,26 +1,25 @@
 import numpy as np
-from scipy.ndimage import generic_filter
-from numpy import ma
 from ftools import fmedian, fsigma
+from numpy import ma
+from scipy.ndimage import generic_filter
 
-def sigma_clip(
+
+def spice_sigma_clip(
     data,
     size,
+    *,
     sigma=3,
     sigma_lower=None,
     sigma_upper=None,
     maxiters=5,
-    centerfunc="median",
-    masked=True,
-    ret_center=False,
-    ret_stddev=False,
     exclude_center=False,
+    fill=False,
 ):
     """
-     Performs sigma-clipping of the input array.
+    Performs sigma-clipping of the input array.
 
-     Parameters
-     ----------
+    Parameters
+    ----------
     data: numpy.ndarray
         Input array
     size: int or tuple[int]
@@ -30,14 +29,12 @@ def sigma_clip(
         This is overriden by `sigma_lower` and `sigma_upper`
     sigma_lower: float
         Low threshold, in units of the standard deviation of the local intensity distribution
-    sigmer_upper: float
+    sigma_upper: float
         High threshold, in units of the standard deviation of the local intensity distribution
     maxiters: int
         Maximum number of iterations to perform
-    centerfunc: str
-        Method used to estimate the center of the local intensity distribution ("median" (default) or "mean")
-    masked: bool
-        Return a `numpy.ma.MaskedArray` (default) instead of an `numpy.array`
+    fill: bool
+        Whether to fill the clipped pixels with the estimated value of the center of the local intensity distribution (default is False)
 
     Returns
     -------
@@ -55,23 +52,22 @@ def sigma_clip(
     maxiters = maxiters or np.inf
     nchanged = 1
     iteration = 0
+    median = ()  # Prevent warning about uninitialized variable
     while nchanged != 0 and (iteration < maxiters):
         iteration += 1
-        center = fmedian(output, size, exclude_center=exclude_center)
+        median = fmedian(output, size, exclude_center=exclude_center)
         stddev = fsigma(output, size, exclude_center=exclude_center)
-        if ret_center and iteration == maxiters:
-            return center
-        if ret_stddev and iteration == maxiters:
-            return stddev
-        diff = output - center
+        diff = output - median
         new_mask = (diff > sigma_upper * stddev) | (diff < -sigma_lower * stddev)
         output[new_mask] = np.nan
         nchanged = np.count_nonzero(new_mask)
-    nan = np.isnan(output)
-    output[nan] = center[nan] # Last value for center used for filling
-    if masked:
-        return ma.masked_array(output, mask=nan)
-    else:
-        return output
+    if fill:
+        nan = np.isnan(output)
+        output[nan] = median[nan]  # Last value for median used for filling
+        # There is a chance that the fmedian() median value was also NaN, we need to
+        # iteratively fill those as well
+        while np.any(np.isnan(output)):
+            median = fmedian(output, size, exclude_center=exclude_center)
+            output[np.isnan(output)] = median[np.isnan(output)]
 
-    
+    return output
