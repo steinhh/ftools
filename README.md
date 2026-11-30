@@ -45,6 +45,16 @@ chmod +x hooks/pre-commit
 
 **Requirements:** Python 3.8+, NumPy >=1.20, C compiler. macOS Accelerate used when available.
 
+### C static analysis
+
+The production C extension sources can be checked with Cppcheck:
+
+```bash
+brew install cppcheck                 # macOS
+# or: sudo apt-get install cppcheck   # Ubuntu/Debian
+bash scripts/lint_c.sh
+```
+
 ## Quick Start
 
 ```python

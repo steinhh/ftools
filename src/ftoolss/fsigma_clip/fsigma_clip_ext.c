@@ -1363,7 +1363,8 @@ static PyObject *reset_timings(PyObject *self, PyObject *args)
   }
 #endif
   timing_enabled = 1;
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static PyObject *get_timings(PyObject *self, PyObject *args)
